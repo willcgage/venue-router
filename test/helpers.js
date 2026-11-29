@@ -36,19 +36,19 @@ function feed(base, cookie) {
   });
 }
 
-async function startApp({ ports = fixture.ports() } = {}) {
+async function startApp({ ports = fixture.ports(), decks = [], env: extra = {} } = {}) {
   const rtr = await startHub(fixture.router()), sw = await startHub(fixture.switcher());
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'venue-router-test-'));
   fs.writeFileSync(path.join(dir, 'venue.json'), JSON.stringify({
     places: { rtr: 'Rack', sw: 'Rack' }, core: { router: '127.0.0.1:' + rtr.port, switcher: '127.0.0.1:' + sw.port },
-    ties: fixture.ties, rooms: [], decks: [], convs: [], mons: [], ndis: [], links: [],
+    ties: fixture.ties, rooms: [], decks, convs: [], mons: [], ndis: [], links: [],
   }));
   fs.writeFileSync(path.join(dir, 'spaces.json'), JSON.stringify(fixture.spaces()));
   if (ports) fs.writeFileSync(path.join(dir, 'ports.json'), JSON.stringify(ports));
   const port = await freePort(), base = 'http://127.0.0.1:' + port;
   // The switcher's own protocol has no pretend device, so the server is handed a stand-in for the library that speaks it
   const atemLog = path.join(dir, 'atem-calls.log');
-  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', VENUE_ATEM_MODULE: path.join(__dirname, 'stand-in-atem.js'), VENUE_TEST_ATEM_INPUTS: JSON.stringify(fixture.switcher().inL), VENUE_TEST_ATEM_LOG: atemLog };
+  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', VENUE_ATEM_MODULE: path.join(__dirname, 'stand-in-atem.js'), VENUE_TEST_ATEM_INPUTS: JSON.stringify(fixture.switcher().inL), VENUE_TEST_ATEM_LOG: atemLog, ...extra };
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--data=' + dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', d => (log += d));

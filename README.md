@@ -667,6 +667,8 @@ The app needs to know which router outputs feed each monitor, in order with SDI 
 
 A HyperDeck reports nothing unless asked, so for recorders the server sends status questions and a request to be told about changes. It never sends record, play or stop.
 
+Record, play, stop and a change of clip or format show up at once. Time and space left are asked for every 20 seconds, and the screens are updated when the time left moves into a different minute. This is deliberate: while recording, a HyperDeck would otherwise report its time left every second, and every screen would redraw every second with it. It suits an overview; it is not a second-by-second counter.
+
 The app traces paths through one main router and one main switcher. Spaces, presets and Normal service refer to the main router's port numbers, so replacing it usually means setting those up again.
 
 ### NDI converters

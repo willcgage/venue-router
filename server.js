@@ -82,10 +82,22 @@ function hub(ip, onChange) {
 // HyperDeck recorders, over the HyperDeck Ethernet Protocol (TCP 9993).
 // Unlike a router, a HyperDeck says nothing unless asked. This sends status questions and a request to be told
 // about changes. It never sends record, play, stop or any other command that changes the recorder.
+//
+// It asks to be told about transport changes only: record, play, stop, a different clip or format. Those arrive the
+// moment they happen and not otherwise. It does not ask to be told about slot changes, because while recording a
+// HyperDeck sends one of those every second as the time left counts down (seen on HyperDeck Studio 4K Pro, software
+// 9.0.2). Time and space left are asked for every DECK_ASK_MS instead, and the screens are only told when the time
+// left moves into a different minute. That is right for an overview. A page for running the recorders would want the
+// slot updates back, for that page only.
+const DECK_ASK_MS = +process.env.VENUE_DECK_ASK_MS || 20000;
 function deck(ip, onChange) {
   const st = { model: null, name: null, status: null, clip: null, format: null, inFormat: null, slot: null, remainSec: null, remainBytes: null, totalBytes: null, up: false };
   let buf = '', closed = false, sock = null;
-  const poll = setInterval(() => { if (sock && st.up) sock.write('slot info\r\ntransport info\r\n'); }, 20000);
+  const poll = setInterval(() => { if (sock && st.up) sock.write('slot info\r\ntransport info\r\n'); }, DECK_ASK_MS);
+  // What the screens show. Time left counts in whole minutes here, so a second ticking by is not a change.
+  const shown = () => JSON.stringify([st.model, st.name, st.status, st.clip, st.format, st.inFormat, st.slot, st.up, st.totalBytes, st.remainSec === null ? null : Math.floor(st.remainSec / 60)]);
+  let last = '';
+  const tell = () => { const now = shown(); if (now !== last) { last = now; onChange(); } };
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearInterval(poll); if (sock) sock.destroy(); } });
   function block(lines) {
     while (lines.length && !/:$/.test(lines[0])) lines.shift();   // one-line replies such as "200 ok"
@@ -105,13 +117,15 @@ function deck(ip, onChange) {
       if (kv['remaining size']) st.remainBytes = +kv['remaining size'];
       if (kv['total size']) st.totalBytes = +kv['total size'];
     } else return;
-    onChange();
+    tell();
   }
   function connect() {
     if (closed) return;
-    const s = sock = net.connect({ host: ip, port: 9993 });
+    // An address may carry its own port
+    const at = /^(.*):(\d+)$/.exec(ip);
+    const s = sock = net.connect({ host: at ? at[1] : ip, port: at ? +at[2] : 9993 });
     s.setKeepAlive(true, 10000);
-    s.on('connect', () => { st.up = true; buf = ''; s.write('notify: transport: true slot: true\r\ndevice info\r\ntransport info\r\nslot info\r\n'); onChange(); });
+    s.on('connect', () => { st.up = true; buf = ''; s.write('notify: transport: true\r\ndevice info\r\ntransport info\r\nslot info\r\n'); tell(); });
     s.on('data', d => {
       buf += d.toString('utf8').replace(/\r/g, '');
       let i;
@@ -122,7 +136,7 @@ function deck(ip, onChange) {
       }
     });
     s.on('error', () => {});
-    s.on('close', () => { st.up = false; if (closed) return; onChange(); setTimeout(connect, 3000); });
+    s.on('close', () => { st.up = false; if (closed) return; tell(); setTimeout(connect, 3000); });
   }
   connect();
   return st;

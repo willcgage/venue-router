@@ -234,3 +234,85 @@ test('renaming switcher inputs: only names, only real inputs, only for an engine
   ]);
   assert.ok(app.atemCalls().every(c => c.call === 'setInputSettings' && Object.keys(c.props).join() === 'longName'), 'nothing but input names was ever sent to the switcher');
 });
+
+// A pretend HyperDeck. Like the real one, it sends a slot update for every second of recording to anyone who asked to
+// be told about slot changes, and answers "slot info" with the time left at that moment.
+function pretendDeck() {
+  const said = [], socks = new Set();
+  let status = 'record';
+  let left = 5990;   // seconds of recording left; stays inside one minute for the length of the test
+  const server = require('net').createServer(sock => {
+    socks.add(sock);
+    sock.on('close', () => socks.delete(sock));
+    sock.on('error', () => {});
+    sock.write('500 connection info:\r\nprotocol version: 1.19\r\nmodel: Pretend Deck\r\n\r\n');
+    let buf = '', ticking = null;
+    sock.on('data', d => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        said.push(line);
+        if (line === 'device info') sock.write('204 device info:\r\nprotocol version: 1.19\r\nmodel: Pretend Deck\r\nname: REC-A\r\n\r\n');
+        else if (line === 'transport info') sock.write('208 transport info:\r\nstatus: ' + status + '\r\nslot name: ssd1\r\nclip id: 1\r\nvideo format: 1080p5994\r\n\r\n');
+        else if (line === 'slot info') sock.write('202 slot info:\r\nslot id: 1\r\nrecording time: ' + (left--) + '\r\nremaining size: 900000000000\r\ntotal size: 1000000000000\r\n\r\n');
+        else if (/^notify:/.test(line)) {
+          sock.write('200 ok\r\n');
+          if (/slot: true/.test(line) && !ticking) ticking = setInterval(() => sock.write('502 slot info:\r\nslot id: 1\r\nrecording time: ' + (left--) + '\r\n\r\n'), 40);
+        }
+      }
+    });
+    sock.on('close', () => clearInterval(ticking));
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
+    port: server.address().port, said,
+    // The recording stops: everyone who asked to be told about transport changes is told
+    stop: () => { status = 'stopped'; socks.forEach(s => s.write('508 transport info:\r\nstatus: stopped\r\n\r\n')); },
+    close: () => new Promise(r => { socks.forEach(s => s.destroy()); server.close(r); }),
+  })));
+}
+// Every state the live feed sends in a stretch of time
+function feedFor(base, ms) {
+  return new Promise(resolve => {
+    const got = [];
+    let text = '';
+    const req = require('http').get(base + '/events', res => res.on('data', d => {
+      text += d;
+      let i;
+      while ((i = text.indexOf('\n\n')) >= 0) { const m = /^data: (.*)$/m.exec(text.slice(0, i)); text = text.slice(i + 2); if (m) got.push(JSON.parse(m[1])); }
+    }));
+    req.on('error', () => {});
+    setTimeout(() => { req.destroy(); resolve(got); }, ms);
+  });
+}
+
+test('a recorder counting down its time left does not redraw every screen each second', async t => {
+  const rec = await pretendDeck();
+  const app = await startApp({ decks: [{ id: 'rec-1', place: 'Rack', ip: '127.0.0.1:' + rec.port, feed: 4, returns: [6] }], env: { VENUE_DECK_ASK_MS: '60' } });
+  t.after(async () => { await app.stop(); await rec.close(); });
+
+  // It asks to be told about transport changes, not slot changes, and never sends a command that changes the recorder
+  const start = Date.now();
+  while (!rec.said.some(l => l === 'slot info') && Date.now() - start < 5000) await new Promise(r => setTimeout(r, 50));
+  const notify = rec.said.filter(l => /^notify/.test(l));
+  assert.deepEqual(notify, ['notify: transport: true']);
+  assert.deepEqual([...new Set(rec.said)].sort(), ['device info', 'notify: transport: true', 'slot info', 'transport info']);
+
+  // Asked for the time left many times over, the app still has nothing new to tell the screens
+  const quiet = await feedFor(app.base, 1200);
+  assert.ok(rec.said.filter(l => l === 'slot info').length > 8, 'the time left was asked for throughout');
+  assert.equal(quiet.length, 1, 'only the state sent on connecting; ' + quiet.length + ' were sent');
+  const d = quiet[0].decks[0];
+  assert.equal(d.status, 'record');
+  assert.ok(d.remainSec <= 5990 && d.remainSec > 5940, 'the time left is still passed on: ' + d.remainSec);
+
+  // A real change, such as the recording stopping, is told at once
+  const waiting = feedFor(app.base, 700);
+  await new Promise(r => setTimeout(r, 150));
+  rec.stop();
+  const after = await waiting;
+  assert.equal(after[after.length - 1].decks[0].status, 'stopped');
+  assert.equal(after.length, 2);
+});
