@@ -1636,6 +1636,18 @@ function render(){
   else if(view==='overview')renderOverview();else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='spaces')renderSpaces();else renderDevices();
   renderBar();
   if(fid&&$(fid)){if(typed&&!$(fid).hasAttribute('value')&&$(fid).value==='')$(fid).value=typed;$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
+/* The system reports changes many times a minute during a service, and each one redraws the page. A redraw closes an
+   open menu, takes the cursor out of a field, and can swallow a click that is half made. So a redraw that the system
+   asked for waits while someone is using a field or a menu, or has a button held down. The newest state is already
+   loaded, so the next redraw shows it; anything the person does redraws at once as before. A field left alone for half a
+   minute no longer holds the page still. */
+var lastTouch=0,pointerHeld=false,holdTimer=null;
+['keydown','pointerdown','input','change'].forEach(function(ev){document.addEventListener(ev,function(){lastTouch=Date.now()},true)});
+document.addEventListener('pointerdown',function(){pointerHeld=true},true);
+['pointerup','pointercancel'].forEach(function(ev){document.addEventListener(ev,function(){pointerHeld=false},true)});
+function inUse(){if(pointerHeld&&Date.now()-lastTouch<5000)return true;var a=document.activeElement;
+  return !!a&&!!a.tagName&&$('main').contains(a)&&(a.tagName==='SELECT'||a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&!/^(checkbox|radio|button|submit|file)$/.test(a.type)))&&Date.now()-lastTouch<30000}
+function liveRender(){clearTimeout(holdTimer);if(inUse()){renderShell();holdTimer=setTimeout(liveRender,pointerHeld?250:1500);return}render()}
 function go(v,room){view=v;plateSheet=false;if(v==='room'){roomId=room;pick=null;q='';showAll=false}var h=v==='room'?'room-'+room:v;try{if(location.hash!=='#'+h)location.hash=h}catch(e){}render();window.scrollTo(0,0)}
 
 document.addEventListener('click',function(e){
@@ -1852,13 +1864,13 @@ function connectES(){
   if(!LIVE)return;
   if(es)es.close();
   es=new EventSource('events');
-  es.onmessage=function(e){lost=false;var snap=JSON.parse(e.data);if(mode==='live'){load(snap);latest=snap;render()}else{latest=snap;conn=snap.conn;meta(snap);renderShell()}};
+  es.onmessage=function(e){lost=false;var snap=JSON.parse(e.data);if(mode==='live'){load(snap);latest=snap;liveRender()}else{latest=snap;conn=snap.conn;meta(snap);renderShell()}};
   es.onerror=function(){lost=true;renderShell()}}
 if(LIVE){connectES();window.fetch('auth').then(function(r){return r.json()}).then(function(j){auth.pinSet=!!j.pinSet;auth.ok=!!j.ok;auth.open=!!j.open;render()}).catch(function(){})}
 function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room-')===0){view='room';roomId=h.slice(5)}else if(['overview','map','floor','path','patch','ports','panels','devices','spaces'].indexOf(h)>=0)view=h==='path'?'map':h;render()}
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>
