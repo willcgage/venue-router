@@ -692,7 +692,7 @@ Under **Magewell sign-in** on the Devices page, enter the user name and password
 - the name the unit was given, and its NDI name;
 - for a decoder, the source it is showing.
 
-For each encoder, open it on the Devices page and set **Fed by router output**: the router output cabled to its input. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder, and the encoder's router output says what the picture is. Where a decoder shows one of its own saved presets, the app looks up where that preset points and matches that. A match is made on the encoder's NDI name, the name it was given, or its network address. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
+An encoder's router output is found by itself where one router output is labelled with the encoder's name: `ENC-1` on the router and `ENC-01` on the unit are taken as the same name. Where no output, or more than one, carries the name, open the encoder on the Devices page and set **Fed by router output**. What is set there always wins. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder, and the encoder's router output says what the picture is. Where a decoder shows one of its own saved presets, the app looks up where that preset points and matches that. A match is made on the encoder's NDI name, the name it was given, or its network address. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
 
 What the app does with the sign-in:
 

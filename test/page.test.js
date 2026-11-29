@@ -538,3 +538,27 @@ test('a signed-in decoder is followed to the encoder it is showing, and on to th
   assert.match(off.ndiLines(off.ndis()[0])[0], /^Status only/);
   assert.ok(!plain(off.findings()).some(f => /Magewell/.test(f.t)));
 });
+
+test('an encoder with no router output set is found by its name on a router output', () => {
+  const snap = fixture.snapshot();
+  snap.rtr.outL[4] = 'TX 1';            // the router writes it one way
+  snap.rtr.outL[5] = 'RTR-OUT-6 TX-2';  // or after a plate name
+  snap.rtr.outL[2] = 'TX-3'; snap.rtr.outL[3] = 'tx 03';   // two outputs with one encoder's name: not guessed
+  const ndis = [
+    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', feed: null, up: true, from: null },
+    { id: 'ndi-2', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-B', ndiName: 'TX-02', feed: null, up: true, from: null },
+    { id: 'ndi-3', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-C', ndiName: 'TX-03', feed: null, up: true, from: null },
+    { id: 'ndi-4', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-D', ndiName: 'TX-01', feed: 7, up: true, from: null },
+    { id: 'ndi-5', place: 'Lobby', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-A', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
+  ];
+  const p = loadPage({ ...snap, ndis, mwSignIn: true });
+  const n = p.ndis();
+  assert.deepEqual(plain(p.ndiFeed(n[0])), { o: 4, by: 'label' }, 'TX-01 on the unit is TX 1 on the router');
+  assert.deepEqual(plain(p.ndiFeed(n[1])), { o: 5, by: 'label' });
+  assert.equal(p.ndiFeed(n[2]), null, 'two outputs carry the name, so neither is chosen');
+  assert.deepEqual(plain(p.ndiFeed(n[3])), { o: 7, by: 'set' }, 'what was set on the Devices page always wins');
+  assert.equal(p.ndiFeed(n[4]), null, 'a decoder is not fed by the router');
+  // The decoder is followed through the encoder that was found by its label
+  assert.deepEqual(plain(p.ndiLines(n[4])), ['Showing "P1"', 'That is ENC-A, fed by router out 5 (by its label on the router)', 'Picture: ' + p.describe(4).title]);
+  assert.match(p.ndiLines(n[2])[1], /not set, and no one router output is labelled with its name/);
+});
