@@ -279,7 +279,7 @@ var GROUPS=[];
 var OUT_NAME={},SRC_NAME={},MIX={};
 var COMMON=[];
 
-var RT=SNAP.rtr,SW=SNAP.sw,ROOMS=[],PLACES={},LINKS=[],NORMAL=null,FLOOR={pins:{},hasImage:false,v:0};
+var RT=SNAP.rtr,SW=SNAP.sw,ROOMS=[],PLACES={},LINKS=[],ROOMLINKS=[],NORMAL=null,FLOOR={pins:{},hasImage:false,v:0};
 var LIVE=!!window.VENUE_LIVE,mode=LIVE?'live':'snap',conn=null,latest=null,lost=false;
 var role='volunteer',view='overview',roomId=null,pick=null,traced=0,showAll=false,allHops=false;
 var flowMode='live';
@@ -348,7 +348,7 @@ function meta(snap){
   PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};VERSION=snap.version||'';PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
   DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
   /* Two switchers in one room are told apart by model. r.where keeps the plain place for editing. */
-  (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
+  (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];ROOMLINKS=snap.roomLinks||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
 meta(SNAP);
 if(!LIVE){try{var lsSp=JSON.parse(localStorage.getItem('vr-spaces')||'null');if(Array.isArray(lsSp))GROUPS=lsSp}catch(e){}}
 if(GROUPS[0]&&GROUPS[0].dests.length)traced=GROUPS[0].dests[0];
@@ -474,9 +474,18 @@ function findings(){
   NDIS.forEach(function(n){if(n.up===false)f.push({t:ndiName(n)+' is not answering.'})});
   CONVS.forEach(function(c){if(c.up===false)f.push({t:convName(c)+' is not answering.'});else if(c.pattern)f.push({t:convName(c)+' has a test pattern on ('+c.pattern+').'});else if(c.signal===false)f.push({t:convName(c)+' has no signal on its '+(c.src||'')+' input.'})});
   return f}
-function roomTrace(r,o,plumb){
+/* ROOMLINKS is [{from, out, to, input}]: output "out" of room switcher "from" is cabled to input "input" of room
+   switcher "to". A path that reaches such an input carries on into the other switcher. */
+function roomFeed(id,i){var l=ROOMLINKS.filter(function(x){return x.to===id&&x.input===i})[0],src=l&&ROOMS.filter(function(x){return x.id===l.from})[0];return src&&src.outL[l.out]!==undefined?{link:l,src:src}:null}
+function roomTrace(r,o,plumb,seen){
+  seen=seen||{};seen[r.id+':'+o]=1;
   var hops=[{dev:r.id,label:r.outL[o],port:'Switcher output'}],i=r.route[o],n=0;
   while(n++<3){var idx=r.outL.indexOf(r.inL[i]);if(idx<0||idx===o)break;hops.push({dev:r.id,label:r.inL[i],port:'Inside the switcher'});i=r.route[idx]}
+  var rf=roomFeed(r.id,i);
+  if(rf){hops.push({dev:r.id,label:r.inL[i],port:'Switcher input '+i});
+    /* Two switchers cabled into each other can go round for ever; stop the second time an output comes up */
+    if(seen[rf.src.id+':'+rf.link.out]){hops.push({dev:rf.src.id,label:'Loop back to '+rf.src.outL[rf.link.out],port:'Switcher output'});return hops}
+    return hops.concat(roomTrace(rf.src,rf.link.out,plumb,seen))}
   var link=LINKS.filter(function(l){return l.room===r.id&&l.input===i})[0];
   hops.push({dev:r.id,label:r.inL[i],port:link?'Switcher input '+i:'Switcher source'});
   return link?hops.concat(trace(link.rtrOut,plumb)):hops}
@@ -619,7 +628,7 @@ function roomHtml(id,back){
       h+='<section class="card hero info"><div class="state"><div class="big">Building feed: '+esc(s.title)+(s.me?', '+esc(s.sub.charAt(0).toLowerCase()+s.sub.slice(1)):'')+'</div><p>It leaves the '+esc(PLACES.rtr||'router')+' on router output '+(l.rtrOut+1)+'. '+(l.input==null?'Which input on this switcher it lands on is not recorded yet.':'It lands on input '+l.input+' ('+esc(r.inL[l.input])+').')+'</p></div><div class="acts"><button type="button" class="btn" data-act="trace" data-d="'+l.rtrOut+'">Follow the feed</button></div></section>'});
     if(liveStream(r)||liveRec(r))h+='<section class="card panel"><h2>Streaming and recording</h2><div class="field">'+liveChips(r)+'</div></section>';
     h+='<section class="card"><div class="rows">';
-    r.outL.forEach(function(l,o){var hops=roomTrace(r,o),mid=hops.slice(1,-1).filter(function(x){return x.dev===r.id}).map(function(x){return x.label});
+    r.outL.forEach(function(l,o){var hops=roomTrace(r,o),mid=hops.slice(1,-1).filter(function(x){return x.dev===r.id}).map(function(x){return x.label});hops.forEach(function(x){var via=x.dev!==r.id&&ROOMS.filter(function(q){return q.id===x.dev})[0];if(via&&mid.indexOf(via.place+' switcher')<0)mid.push(via.place+' switcher')});
       h+='<div class="row" style="cursor:default"><div class="nm"><b>'+esc(l)+'</b></div><div class="now"><b>'+esc(hops[hops.length-1].label)+'</b>'+(mid.length?'<small>Through '+esc(mid.join(', then '))+'</small>':'')+'</div></div>'});
     h+='</div></section>';return h}
   h+=(g.modes.length?'<div class="presets">'+presetsHtml(g,true)+'</div>':'')+'</div><div class="cols"><section class="card"><div class="rows">';
@@ -861,7 +870,9 @@ function knownEnd(dev,dir,n){
   if(dev.key==='sw'){
     if(dir==='in')return n>=1&&n<=TIE_IN?'Router out '+n+' · '+clean(RT.outL[n-1]||''):'';
     return n<TIE_OUT?'Router in '+(n+1):''}
-  if(dev.room){r=LINKS.filter(function(l){return l.room===dev.key})[0];return dir==='in'&&r&&r.input===n?'Router out '+(r.rtrOut+1)+' · '+clean(RT.outL[r.rtrOut]||''):''}
+  if(dev.room){r=LINKS.filter(function(l){return l.room===dev.key})[0];if(dir==='in'&&r&&r.input===n)return 'Router out '+(r.rtrOut+1)+' · '+clean(RT.outL[r.rtrOut]||'');
+    var rl=ROOMLINKS.filter(function(l){return dir==='in'?l.to===dev.key&&l.input===n:l.from===dev.key&&l.out===n})[0],other=rl&&ROOMS.filter(function(x){return x.id===(dir==='in'?rl.from:rl.to)})[0];
+    return other?other.place+' switcher '+(dir==='in'?'out '+(rl.out+1)+' · '+(other.outL[rl.out]||''):'in '+rl.input+' · '+(other.inL[rl.input]||'')):''}
   if(dir==='in'){
     if(n<TIE_OUT)return 'Switcher out '+(n+1)+' · '+(SW.outL[n]||'');
     if((k=deckByReturn(n)))return deckName(k)+' playback';
@@ -1269,11 +1280,11 @@ function sysModel(){
       lines:firstFew(g.dests.map(function(d){return outName(d)+': '+describe(d).title}),5).concat(nd?[nd+(nd===1?' differs from ':' differ from ')+refName()]:[]),
       feed:g.dests.length?'Out '+ranges(g.dests):'',
       detail:g.dests.map(function(d){return ['Router out '+(d+1)+' · '+outName(d),'showing '+describe(d).title]})})});
-  rooms.forEach(function(r){var lk=LINKS.filter(function(l){return l.room===r.id})[0],outs=r.outL.map(function(l,o){return l+': '+(r.inL[r.route[o]]||'not reported')});
+  rooms.forEach(function(r){var lk=LINKS.filter(function(l){return l.room===r.id})[0],fed=ROOMLINKS.filter(function(l){return l.to===r.id&&roomFeed(r.id,l.input)}).map(function(l){var s=roomFeed(r.id,l.input).src;return ['Input '+l.input+' · '+(r.inL[l.input]||''),'from '+s.place+' switcher, output '+(l.out+1)+' · '+s.outL[l.out]]}),outs=r.outL.map(function(l,o){return l+': '+(r.inL[r.route[o]]||'not reported')});
     R.push({key:'sys:'+r.id,kind:'sw',tag:(r.model||'Switcher')+' · room switcher',title:r.place,dot:dot(r.up!==false),open:r.id,
-      lines:[lk?(lk.input!==null&&r.inL[lk.input]!==undefined?'Building feed on input '+lk.input+' · '+r.inL[lk.input]:'Building feed, input not known'):'No building feed set'].concat(firstFew(outs,3)),
+      lines:[lk?(lk.input!==null&&r.inL[lk.input]!==undefined?'Building feed on input '+lk.input+' · '+r.inL[lk.input]:'Building feed, input not known'):'No building feed set'].concat(fed.map(function(f){return f[0]+' '+f[1].replace(/, output.*/,'')}),firstFew(outs,3)),
       feed:lk?'Out '+(lk.rtrOut+1):'',
-      detail:[['Building feed',lk?'Router output '+portNames(RT.outL,[lk.rtrOut])+(lk.input!==null&&r.inL[lk.input]!==undefined?', arriving on input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'Not set. Set it on the Devices page.']].concat(outs.map(function(t){var p=t.split(': ');return [p[0],'showing '+p.slice(1).join(': ')]}))})});
+      detail:[['Building feed',lk?'Router output '+portNames(RT.outL,[lk.rtrOut])+(lk.input!==null&&r.inL[lk.input]!==undefined?', arriving on input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'Not set. Set it on the Devices page.']].concat(fed,outs.map(function(t){var p=t.split(': ');return [p[0],'showing '+p.slice(1).join(': ')]}))})});
   MONS.forEach(function(m){var f=m.feeds||[];
     R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:[m.input?'Showing '+m.input:'Input not reported'],feed:f.length?'Out '+ranges(f):'',
       detail:[['Fed by router outputs',portNames(RT.outL,f)||'Not set']]})});
@@ -1490,6 +1501,7 @@ function renderPatch(){
 var ADDR={},devForm={subnet:'',ip:'',place:'',role:'room',places:{},roles:{}},devScan=null,devBusy=false,devErr='';
 var ROLE_OPTS=[['room','Room switcher or extra device'],['deck','Recorder (HyperDeck)'],['conv','Converter (Teranex)'],['mon','Monitor (SmartView)'],['ndi','NDI converter (Magewell)'],['router','Main router (replaces the current one)'],['switcher','Main switcher (replaces the current one)']];
 function roleSelect(attr,val){return '<select '+attr+'>'+ROLE_OPTS.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===val?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'}
+var roomFeedDraft={};
 function devPost(body,okMsg){
   return fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){
     if(r.ok){devErr='';if(okMsg)say(okMsg);return true}
@@ -1546,7 +1558,7 @@ function devRows(){
     conn:tied?'In 1–'+TIE_IN+' from the router, out 1–'+TIE_OUT+' back':'Not tied to the router'});
   ROOMS.forEach(function(r){var lk=LINKS.filter(function(l){return l.room===r.id})[0];
     rows.push({id:r.id,role:'Room switcher',name:r.name&&r.name!==r.model?r.name:'',place:r.where,model:r.model,size:r.inL.length+' in, '+r.outL.length+' out',ip:r.ip,up:LIVE?r.up!==false:null,room:true,roomObj:r,unset:!lk,
-      conn:lk?'Router out '+(lk.rtrOut+1)+(lk.input!==null&&r.inL[lk.input]!==undefined?' to input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'No building feed set'})});
+      conn:(lk?'Router out '+(lk.rtrOut+1)+(lk.input!==null&&r.inL[lk.input]!==undefined?' to input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'No building feed set')+ROOMLINKS.filter(function(l){return l.to===r.id&&roomFeed(r.id,l.input)}).map(function(l){return '. Input '+l.input+' from '+roomFeed(r.id,l.input).src.place+' out '+(l.out+1)}).join('')})});
   DECKS.forEach(function(k){var rets=k.returns||[];
     rows.push({id:k.id,role:'Recorder',name:k.name||'',place:k.place,model:k.model||'HyperDeck',size:k.slot?'recording to '+k.slot:'no disk selected',ip:k.ip,up:LIVE?k.up!==false:null,deck:k,unset:k.feed==null,
       conn:(k.feed!=null?'Records router out '+(k.feed+1):'Feed not set')+(rets.length?', plays back on in '+ranges(rets):'')})});
@@ -1570,7 +1582,11 @@ function devEditHtml(r){
   if(r.core)h+=line('Tied together','<span class="note">Router outputs 1–'+TIE_IN+' feed switcher inputs 1–'+TIE_IN+'. Switcher outputs 1–'+TIE_OUT+' come back on router inputs 1–'+TIE_OUT+'.</span>');
   if(r.roomObj){var ro=r.roomObj,lk=LINKS.filter(function(l){return l.room===ro.id})[0]||{rtrOut:null,input:null};
     h+=line('<label for="rl-out-'+esc(ro.id)+'">Building feed comes from</label>','<select id="rl-out-'+esc(ro.id)+'" data-room-link="'+esc(ro.id)+'"><option value="">Not connected</option>'+RT.outL.map(function(l,o){return '<option value="'+o+'"'+(lk.rtrOut===o?' selected':'')+'>Router out '+(o+1)+' · '+esc(clean(l))+'</option>'}).join('')+'</select>');
-    h+=line('<label for="rl-in-'+esc(ro.id)+'">Arrives on its input</label>','<select id="rl-in-'+esc(ro.id)+'" data-room-link="'+esc(ro.id)+'"'+(lk.rtrOut===null?' disabled':'')+'><option value="">Not known</option>'+ro.inL.map(function(l,i){return '<option value="'+i+'"'+(lk.input===i?' selected':'')+'>'+i+' · '+esc(l)+'</option>'}).join('')+'</select><span class="note">The input cannot be read from the system, so choose it here.</span>')}
+    h+=line('<label for="rl-in-'+esc(ro.id)+'">Arrives on its input</label>','<select id="rl-in-'+esc(ro.id)+'" data-room-link="'+esc(ro.id)+'"'+(lk.rtrOut===null?' disabled':'')+'><option value="">Not known</option>'+ro.inL.map(function(l,i){return '<option value="'+i+'"'+(lk.input===i?' selected':'')+'>'+i+' · '+esc(l)+'</option>'}).join('')+'</select><span class="note">The input cannot be read from the system, so choose it here.</span>');
+    var others=ROOMS.filter(function(x){return x.id!==ro.id});
+    if(others.length){var rfs=ROOMLINKS.filter(function(l){return l.to===ro.id}),rd=roomFeedDraft[ro.id]||{input:'',from:''};
+      h+=line('Fed by another switcher',rfs.length?rfs.map(function(l){var s=ROOMS.filter(function(x){return x.id===l.from})[0];return '<span class="chip tagx">Input '+l.input+' · '+esc(ro.inL[l.input]||'')+', from '+esc(s?s.place+' out '+(l.out+1)+' · '+(s.outL[l.out]||''):'a switcher that is no longer listed')+'<button type="button" class="xbtn" data-act="room-feed" data-op="rm" data-id="'+esc(ro.id)+'" data-port="'+l.input+'" aria-label="Remove the link into input '+l.input+'">×</button></span>'}).join(''):'<span class="empty">nothing yet</span>');
+      h+=line('<label for="rf-in-'+esc(ro.id)+'">Add a link: its input</label>','<select id="rf-in-'+esc(ro.id)+'" data-rf="input" data-rfid="'+esc(ro.id)+'"><option value="">Choose an input</option>'+ro.inL.map(function(l,i){return '<option value="'+i+'"'+(rd.input===String(i)?' selected':'')+'>'+i+' · '+esc(l)+'</option>'}).join('')+'</select><label for="rf-from-'+esc(ro.id)+'">comes from</label><select id="rf-from-'+esc(ro.id)+'" data-rf="from" data-rfid="'+esc(ro.id)+'"><option value="">Choose a switcher output</option>'+others.map(function(x){return '<optgroup label="'+esc(x.place)+'">'+x.outL.map(function(l,o){var v=x.id+'|'+o;return '<option value="'+esc(v)+'"'+(rd.from===v?' selected':'')+'>Out '+(o+1)+' · '+esc(l)+'</option>'}).join('')+'</optgroup>'}).join('')+'</select><button type="button" class="btn" data-act="room-feed" data-op="add" data-id="'+esc(ro.id)+'">Add</button><span class="note">For a cable from one room switcher straight into another. A path then carries on through both.</span>')}}
   if(r.mon){var mn=r.mon,mf=mn.feeds||[];
     h+=line('Fed by router outputs',tags(mf,RT.outL,'data-act="mon-link" data-op="rm" data-id="'+mn.id+'"','router output')+pick('mon-feeds-'+mn.id,RT.outL,mf,'Router output that feeds '+monName(mn))+'<button type="button" class="btn" data-act="mon-link" data-op="add" data-id="'+mn.id+'">Add</button><span class="note">SDI 1 first.</span>')}
   if(r.conv){var cv=r.conv,cf=cv.feeds||[],cr=cv.returns||[];
@@ -1732,6 +1748,11 @@ document.addEventListener('click',function(e){
         pinSetErr='';auth.pinSet=true;auth.ok=true;connectES();say('PIN saved. Engineer view now asks for it.');render()}).catch(function(){pinSetErr='The server did not answer. Try again.';render()})}
     else if(a==='pin-remove'){pending={raw:true,yes:'Remove PIN',text:'Remove the PIN? Anyone will be able to open Engineer view and change the setup.',fn:function(){
       fetch('auth/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:''})}).then(function(r){if(!r.ok)throw 0;auth.pinSet=false;auth.ok=false;connectES();say('PIN removed. Engineer view is open to anyone.');render()}).catch(function(){say('The PIN could not be removed. Try again.','bad')})}};renderBar()}
+    else if(a==='room-feed'){var rfd=b.dataset;
+      if(rfd.op==='rm')devPost({action:'room-feed',id:rfd.id,input:+rfd.port,from:null},'Saved for everyone.');
+      else{var rdr=roomFeedDraft[rfd.id]||{},rfm=/^(.*)\|(\d+)$/.exec(rdr.from||'');
+        if(!rdr.input||!rfm){say('Choose the input, and the switcher output it comes from.','bad');return}
+        delete roomFeedDraft[rfd.id];devPost({action:'room-feed',id:rfd.id,input:+rdr.input,from:rfm[1],out:+rfm[2]},'Saved for everyone.')}}
     else if(a==='mon-link'){var ml=b.dataset,mp=ml.op==='rm'?+ml.port:(function(){var s4=$('mon-feeds-'+ml.id);return s4&&s4.value!==''?+s4.value:null})();if(mp!==null)devPost({action:'mon-link',id:ml.id,op:ml.op,port:mp},'Saved for everyone.')}
     else if(a==='conv-link'){var cl=b.dataset,cp=cl.op==='rm'?+cl.port:(function(){var s3=$('conv-'+cl.list+'-'+cl.id);return s3&&s3.value!==''?+s3.value:null})();if(cp!==null)devPost({action:'conv-link',id:cl.id,list:cl.list,op:cl.op,port:cp},'Saved for everyone.')}
     else if(a==='deck-ret-add'){var ds2=$('deck-ret-'+b.dataset.id);if(ds2&&ds2.value!=='')devPost({action:'deck-ret-add',id:b.dataset.id,port:+ds2.value},'Saved for everyone.')}
@@ -1818,6 +1839,7 @@ document.addEventListener('change',function(e){var t=e.target;
   else if(t.id==='sheet-size'){plateSheetSize=t.value;render()}
   else if(t.dataset.ptPlate){if(portDraft){portDraft.plate=t.checked;render()}}
   else if(t.dataset.pt){if(portDraft)portDraft[t.dataset.pt]=t.value}
+  else if(t.dataset.rf){(roomFeedDraft[t.dataset.rfid]=roomFeedDraft[t.dataset.rfid]||{input:'',from:''})[t.dataset.rf]=t.value}
   else if(t.dataset.roomLink){var rlo=$('rl-out-'+t.dataset.roomLink),rli=$('rl-in-'+t.dataset.roomLink);devPost({action:'room-link',id:t.dataset.roomLink,rtrOut:rlo.value===''?null:+rlo.value,input:rli.value===''?null:+rli.value},'Saved for everyone.')}
   else if(t.dataset.deckFeed){devPost({action:'deck-feed',id:t.dataset.deckFeed,port:t.value===''?null:+t.value},'Saved for everyone.')}
   else if(t.dataset.ndiName){devPost({action:'ndi-name',id:t.dataset.ndiName,name:t.value.trim()},'Saved for everyone.')}
@@ -1871,6 +1893,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

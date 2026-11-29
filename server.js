@@ -250,8 +250,11 @@ function readLive(s) {
 
 // venue.json says where each device is, which rooms have their own switcher, and how rooms are cabled to the core.
 const VENUE_FILE = dataFile('venue.json');
-let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], links: [] };
+let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], links: [], roomLinks: [] };
 try { venue = { ...venue, ...JSON.parse(fs.readFileSync(VENUE_FILE, 'utf8')) }; } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
+// roomLinks: one room switcher cabled into another, as { from, out, to, input }: output "out" of switcher "from" goes
+// to input "input" of switcher "to". Both counted as the switcher reports them, from 0.
+venue.roomLinks = (Array.isArray(venue.roomLinks) ? venue.roomLinks : []).filter(l => l && typeof l.from === 'string' && typeof l.to === 'string' && l.from !== l.to && Number.isInteger(l.out) && l.out >= 0 && Number.isInteger(l.input) && l.input >= 0);
 const core = { router: args[0] || (venue.core || {}).router, switcher: args[1] || (venue.core || {}).switcher };
 // Nothing saved yet: show the first-time setup page instead of the app. Once it has saved the two addresses it
 // starts the app again in a fresh process and this one only waits for it.
@@ -686,7 +689,7 @@ function push() {
   for (const k of Object.keys(ups)) { if (upSeen[k] !== undefined && upSeen[k] !== ups[k]) log(k + (ups[k] ? ' is answering again.' : ' stopped answering.')); upSeen[k] = ups[k]; }
   const strip = ({ up, ...rest }) => rest;
   const data = { version: VERSION, rtr: strip(rtr), sw: { ...strip(sw), mix }, conn: { rtr: rtr.up, sw: sw.up, mix: mixUp }, normal, pin: !!authCfg,
-    places: venue.places, links: venue.links, addr: { rtr: core.router, sw: core.switcher },
+    places: venue.places, links: venue.links, roomLinks: venue.roomLinks, addr: { rtr: core.router, sw: core.switcher },
     ties: venue.ties || null, common: venue.common || null, names: venue.niceNames || null,
     floor: { pins: floor.pins, hasImage: !!floor.imageType, v: floor.v },
     spaces, prefs, ports, panels, renames: labelHistory.slice(0, 5),
@@ -827,6 +830,21 @@ async function deviceChange(body) {
     if (out === null) { if (at >= 0) venue.links.splice(at, 1); }
     else if (at >= 0) venue.links[at] = { room: r.id, rtrOut: out, input: inp };
     else venue.links.push({ room: r.id, rtrOut: out, input: inp });
+  } else if (body.action === 'room-feed') {
+    // One room switcher cabled into another: which output of one goes to which input of this one. An input has one
+    // cable, so setting it replaces what was there; "from" left empty takes the link away.
+    const r = rooms.find(x => x.id === body.id);
+    if (!r) throw new Error('That device is no longer in the list.');
+    const inp = +body.input;
+    if (body.input === null || body.input === '' || !(Number.isInteger(inp) && inp >= 0 && inp < 1000)) throw new Error('Choose a switcher input.');
+    const rest = venue.roomLinks.filter(l => !(l.to === r.id && l.input === inp));
+    if (body.from !== null && body.from !== undefined && body.from !== '') {
+      const src = rooms.find(x => x.id === body.from), out = +body.out;
+      if (!src || src === r) throw new Error('Choose another switcher.');
+      if (body.out === null || body.out === '' || !(Number.isInteger(out) && out >= 0 && out < 1000)) throw new Error('Choose a switcher output.');
+      rest.push({ from: src.id, out, to: r.id, input: inp });
+    }
+    venue.roomLinks = rest;
   } else if (body.action === 'remove') {
     const r = rooms.find(x => x.id === body.id);
     if (!r) throw new Error('That device is no longer in the list.');
@@ -835,6 +853,7 @@ async function deviceChange(body) {
     rooms = rooms.filter(x => x !== r);
     venue.rooms = venue.rooms.filter(x => x.id !== r.id);
     venue.links = venue.links.filter(l => l.room !== r.id);
+    venue.roomLinks = venue.roomLinks.filter(l => l.from !== r.id && l.to !== r.id);
     prefs.hideRooms = prefs.hideRooms.filter(x => x !== r.id);
   } else if (body.action === 'add') {
     const ip = String(body.ip || '').trim();

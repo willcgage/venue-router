@@ -316,3 +316,36 @@ test('a recorder counting down its time left does not redraw every screen each s
   assert.equal(after[after.length - 1].decks[0].status, 'stopped');
   assert.equal(after.length, 2);
 });
+
+test('a link from one room switcher into another is saved, replaced and removed', async t => {
+  const app = await startApp({ rooms: [{ id: 'a', place: 'Hall' }, { id: 'b', place: 'Hall' }] });
+  t.after(app.stop);
+  const set = body => app.post('/devices', { action: 'room-feed', ...body });
+
+  assert.deepEqual((await app.feed()).roomLinks, []);
+  let r = await set({ id: 'a', input: 2, from: 'b', out: 1 });
+  assert.equal(r.status < 300, true, r.text);
+  assert.deepEqual(app.file('venue.json').roomLinks, [{ from: 'b', out: 1, to: 'a', input: 2 }]);
+  await new Promise(done => setTimeout(done, 300));   // the feed gathers changes for a moment before sending
+  assert.deepEqual((await app.feed()).roomLinks, [{ from: 'b', out: 1, to: 'a', input: 2 }]);
+
+  // An input has one cable: setting it again replaces the link, and another input adds one
+  await set({ id: 'a', input: 2, from: 'b', out: 0 });
+  await set({ id: 'a', input: 3, from: 'b', out: 1 });
+  assert.deepEqual(app.file('venue.json').roomLinks, [{ from: 'b', out: 0, to: 'a', input: 2 }, { from: 'b', out: 1, to: 'a', input: 3 }]);
+
+  // Nothing is saved for a switcher feeding itself, one that is not listed, or a missing input or output
+  for (const bad of [{ id: 'a', input: 2, from: 'a', out: 0 }, { id: 'a', input: 2, from: 'nobody', out: 0 }, { id: 'a', input: '', from: 'b', out: 0 }, { id: 'a', input: 4, from: 'b', out: '' }, { id: 'nobody', input: 1, from: 'b', out: 0 }]) {
+    r = await set(bad);
+    assert.equal(r.status >= 400, true, JSON.stringify(bad));
+  }
+  assert.equal(app.file('venue.json').roomLinks.length, 2);
+
+  await set({ id: 'a', input: 2, from: null });
+  assert.deepEqual(app.file('venue.json').roomLinks, [{ from: 'b', out: 1, to: 'a', input: 3 }]);
+
+  // Taking a switcher out of the list takes its links with it
+  r = await app.post('/devices', { action: 'remove', id: 'b' });
+  assert.equal(r.status < 300, true, r.text);
+  assert.deepEqual(app.file('venue.json').roomLinks, []);
+});

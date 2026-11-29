@@ -450,3 +450,40 @@ test('patch panels go out to a spreadsheet file and come back, showing every cha
   // Two lines on one router port are pointed out before saving
   assert.ok(plain(p.readPanelsCsv('Panel,Jack,Patched to\r\nRack patch,2,Router out 7\r\n')).warn.some(w => /Router out 7 is on both Rack patch jack 1 and Rack patch jack 2/.test(w)));
 });
+
+test('a path carries on from one room switcher into another that feeds it', () => {
+  const rooms = [
+    { id: 'a', place: 'Hall', model: 'ATEM One', inL: ['Black', 'Cam', 'Screens'], outL: ['Output', 'Program'], route: [2, 1] },
+    { id: 'b', place: 'Hall', model: 'ATEM Two', inL: ['Black', 'Slides', 'Wide Shot'], outL: ['Output 1', 'Output 2'], route: [1, 2] },
+  ];
+  // Output 2 of b is cabled to input 2 of a
+  const p = loadPage({ ...fixture.snapshot(), rooms, roomLinks: [{ from: 'b', out: 1, to: 'a', input: 2 }] });
+  const [a, b] = p.rooms();
+
+  // a's Output shows its input 2, which is b's Output 2, which is showing Wide Shot
+  const hops = plain(p.roomTrace(a, 0));
+  assert.deepEqual(hops.map(h => [h.dev, h.label, h.port]), [
+    ['a', 'Output', 'Switcher output'], ['a', 'Screens', 'Switcher input 2'],
+    ['b', 'Output 2', 'Switcher output'], ['b', 'Wide Shot', 'Switcher source'],
+  ]);
+  assert.deepEqual(plain(p.chainBoxes(p.roomTrace(a, 0), { room: a, out: 0 })).map(x => x.title),
+    ['Wide Shot', 'Hall · Two switcher', 'Hall · One switcher', 'Output']);
+  // An input with no link still ends at the switcher, as before
+  assert.equal(plain(p.roomTrace(a, 1)).pop().port, 'Switcher source');
+  assert.equal(plain(p.roomTrace(b, 0)).pop().label, 'Slides');
+
+  // Both ends say what they are cabled to in the port list
+  assert.equal(row(p.portRows('a', 'in'), 2).auto, 'Hall · Two switcher out 2 · Output 2');
+  assert.equal(row(p.portRows('b', 'out'), 2).auto, 'Hall · One switcher in 2 · Screens');
+  assert.equal(row(p.portRows('a', 'in'), 1).auto, '');
+
+  // A link to a switcher that is not there is ignored
+  const gone = loadPage({ ...fixture.snapshot(), rooms: [rooms[0]], roomLinks: [{ from: 'b', out: 1, to: 'a', input: 2 }] });
+  assert.equal(plain(gone.roomTrace(gone.rooms()[0], 0)).pop().port, 'Switcher source');
+
+  // Two switchers cabled into each other do not go round for ever
+  const ring = loadPage({ ...fixture.snapshot(), rooms, roomLinks: [{ from: 'b', out: 1, to: 'a', input: 2 }, { from: 'a', out: 0, to: 'b', input: 2 }] });
+  const round = plain(ring.roomTrace(ring.rooms()[0], 0));
+  assert.equal(round.length, 5);
+  assert.equal(round[4].label, 'Loop back to Output');
+});

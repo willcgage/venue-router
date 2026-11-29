@@ -54,7 +54,7 @@ function parse(text) {
   // Rooms with their own switcher, and where things are, come from venue.json.
   try {
     const cfg = JSON.parse(fs.readFileSync(dataFile('venue.json'), 'utf8'));
-    snap.places = cfg.places || {}; snap.links = cfg.links || []; snap.rooms = [];
+    snap.places = cfg.places || {}; snap.links = cfg.links || []; snap.roomLinks = cfg.roomLinks || []; snap.rooms = [];
     snap.ties = cfg.ties || null; snap.common = cfg.common || null; snap.names = cfg.niceNames || null;
     for (const r of cfg.rooms || []) {
       const p = parse(await read(r.ip));

@@ -36,12 +36,15 @@ function feed(base, cookie) {
   });
 }
 
-async function startApp({ ports = fixture.ports(), decks = [], env: extra = {} } = {}) {
+// rooms is a list of { id, place }: each gets a pretend switcher of its own
+async function startApp({ ports = fixture.ports(), decks = [], rooms = [], env: extra = {} } = {}) {
   const rtr = await startHub(fixture.router()), sw = await startHub(fixture.switcher());
+  const roomHubs = [];
+  for (const r of rooms) roomHubs.push(await startHub(fixture.switcher()));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'venue-router-test-'));
   fs.writeFileSync(path.join(dir, 'venue.json'), JSON.stringify({
     places: { rtr: 'Rack', sw: 'Rack' }, core: { router: '127.0.0.1:' + rtr.port, switcher: '127.0.0.1:' + sw.port },
-    ties: fixture.ties, rooms: [], decks, convs: [], mons: [], ndis: [], links: [],
+    ties: fixture.ties, rooms: rooms.map((r, i) => ({ id: r.id, place: r.place, ip: '127.0.0.1:' + roomHubs[i].port })), decks, convs: [], mons: [], ndis: [], links: [],
   }));
   fs.writeFileSync(path.join(dir, 'spaces.json'), JSON.stringify(fixture.spaces()));
   if (ports) fs.writeFileSync(path.join(dir, 'ports.json'), JSON.stringify(ports));
@@ -58,6 +61,7 @@ async function startApp({ ports = fixture.ports(), decks = [], env: extra = {} }
   const cleanUp = async () => {
     if (!exited) { child.kill(); await new Promise(r => child.once('exit', r)); }
     await rtr.close(); await sw.close();
+    for (const h of roomHubs) await h.close();
     fs.rmSync(dir, { recursive: true, force: true });
   };
   // Ready once the feed has the router's labels in it. If the server stops or never answers, say so and leave nothing running.

@@ -399,6 +399,7 @@ Edited by hand:
 - `common`: the router inputs (counted from 0) offered first when choosing a source. Left empty, the first 16 named inputs are used.
 - `niceNames`: optional friendlier names for router outputs (`out`, by number counted from 0), sources (`src`, by label) and switcher mixes (`mix`, by number). With any set, Engineer view gets a "Nice names" switch.
 - `links`: which router output (counted from 0) feeds a room, and which input on that room's switcher it lands on. Use `null` if unknown. This can also be set on the Devices page, under each room switcher.
+- `roomLinks`: a cable from one room switcher straight into another, as `{ "from": "room-a", "out": 1, "to": "room-b", "input": 2 }`: output `out` of switcher `from` goes to input `input` of switcher `to`, both counted as the switcher reports them, from 0. This can also be set on the Devices page, under the switcher that receives the cable.
 
 Restart the server after editing `venue.json` by hand.
 
@@ -619,6 +620,8 @@ A device is added in one of three ways:
 | Recorder (HyperDeck) | Watched for recording status and disk space. See below. |
 | Converter (Teranex) | Watched for its conversion and input signal, and traced through. See below. |
 | Monitor (SmartView) | Tied to the router output that feeds it, and watched for which input it is on. See below. |
+
+**One room switcher feeding another.** Where an output of one room switcher is cabled into an input of another, open the switcher that receives the cable on the Devices page. Under "Add a link", choose its input and the other switcher's output, then Add. From then on a path that reaches that input carries on through the other switcher to whatever it is showing, and both ends say what they are cabled to on the Ports page. An input holds one link; adding another for the same input replaces it. The × on a link removes it.
 
 ### Streaming and recording on a room switcher
 

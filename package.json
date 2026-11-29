@@ -1,6 +1,6 @@
 {
   "name": "venue-router",
-  "version": "1.8.3",
+  "version": "1.9.0",
   "description": "Routing console that watches a Blackmagic Videohub, ATEM and the devices around them",
   "private": true,
   "license": "MIT",
