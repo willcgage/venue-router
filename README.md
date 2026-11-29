@@ -676,13 +676,32 @@ The app traces paths through one main router and one main switcher. Spaces, pres
 
 ### NDI converters
 
-A Magewell Pro Convert added on the Devices page is shown with its status only:
+Without a sign-in, a Magewell Pro Convert added on the Devices page is shown with its status only:
 
 - Whether it is answering, checked every ten seconds. If one stops, it is listed under Check these.
 - On units with newer firmware, the picture it reports, such as 1080p60. Older units do not say, and show "picture not reported".
 - A name and a place that you give it. The unit does not give its own name without a sign-in.
 
-The app never signs in to a Magewell and stores no password for one. It only asks the two questions the unit answers for anyone on the network. Because of that it cannot tell an encoder from a decoder, or show which NDI source a decoder is showing, so NDI converters are not part of any signal path.
+Those are the two questions a unit answers for anyone on the network. Everything else needs a sign-in.
+
+#### Signing in to the Magewell units
+
+Under **Magewell sign-in** on the Devices page, enter the user name and password the units use, and choose Save sign-in. One sign-in is used for every unit. Signed in, each unit also gives:
+
+- whether it is an encoder or a decoder, its model and its firmware;
+- its NDI name;
+- for a decoder, the source it is showing.
+
+For each encoder, open it on the Devices page and set **Fed by router output**: the router output cabled to its input. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder by its NDI name, and the encoder's router output says what the picture is. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
+
+What the app does with the sign-in:
+
+- **It only reads.** It signs in and asks for a unit's summary and, on a decoder, its selected source. It never selects a source or changes a setting.
+- **The password stays on the computer that runs the app.** It is kept in `magewell-auth.json` in the data folder, as the user name and the MD5 of the password, which is the form the unit itself asks for. It is not in the feed, is never sent to a browser, is not written to the log and cannot be read back on the page. To change it, enter it again. Treat that file like a password: anyone who can read it can sign in to the units.
+- **A refused sign-in is not repeated.** If a unit refuses the name or password, the app says so under Worth a look and does not try that unit again until the sign-in is changed, so a wrong password cannot lock a unit out.
+- **Remove sign-in** deletes the file, and the units go back to status only.
+
+With an Engineer PIN set, saving or removing the sign-in needs it.
 
 NDI devices are usually on their own network. To find them, enter that network's first three numbers under **Find devices on the network**. The computer running the app has to be able to reach that network.
 
@@ -761,7 +780,7 @@ Created on each computer and not tracked: `venue.json`, `spaces.json`, `prefs.js
 
 ## Known limits
 
-- NDI is status only: the app shows that a Magewell converter is there, not what it is sending or showing. Other NDI sources, such as a presentation computer, are not shown at all.
+- Without a Magewell sign-in, NDI is status only: the app shows that a Magewell converter is there, not what it is sending or showing. With one, a decoder is followed to the encoder it is showing, by the encoder's NDI name. Other NDI sources, such as a presentation computer, are not shown at all.
 - It cannot tell whether a picture is actually present, only how things are routed. The exception is the input of a Teranex converter.
 - Clean feeds are not traced back to a mix.
 - Downstream keys are listed as on air but not tied to a particular mix.

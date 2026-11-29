@@ -487,3 +487,40 @@ test('a path carries on from one room switcher into another that feeds it', () =
   assert.equal(round.length, 5);
   assert.equal(round[4].label, 'Loop back to Output');
 });
+
+test('a signed-in decoder is followed to the encoder it is showing, and on to the router', () => {
+  const ndis = [
+    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', ndiName: 'TX-A', feed: 6, up: true },
+    { id: 'ndi-2', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', ndiName: 'TX-AB', feed: null, up: true },
+    { id: 'ndi-3', place: 'Lobby', name: 'Lobby decoder', signIn: 'ok', kind: 'decoder', source: 'UNIT-1 (TX-A)', sourceNdi: true, up: true },
+    { id: 'ndi-4', place: 'Office', name: '', signIn: 'ok', kind: 'decoder', source: 'UNIT-2 (TX-AB)', sourceNdi: true, up: true },
+    { id: 'ndi-5', place: 'Hall', name: '', signIn: 'ok', kind: 'decoder', source: 'LAPTOP (Slides)', sourceNdi: true, up: true },
+    { id: 'ndi-6', place: 'Foyer', name: '', signIn: 'failed', up: true },
+    { id: 'ndi-7', place: 'Gym', name: '', up: true },
+  ];
+  const p = loadPage({ ...fixture.snapshot(), ndis, mwSignIn: true });
+  const n = p.ndis();
+
+  // The decoder's source names the encoder; the longer of two matching names wins
+  assert.equal(p.ndiFrom(n[2]).id, 'ndi-1');
+  assert.equal(p.ndiFrom(n[3]).id, 'ndi-2');
+  assert.equal(p.ndiFrom(n[4]), null);
+  assert.equal(p.ndiFrom(n[0]), null, 'an encoder is not showing anything');
+
+  // Names: yours first, then the unit's own NDI name, then what kind of unit it is
+  assert.deepEqual(n.map(x => p.ndiName(x)), ['TX-A', 'TX-AB', 'Lobby decoder', 'NDI decoder in Office', 'NDI decoder in Hall', 'NDI converter in Foyer', 'NDI converter in Gym']);
+
+  const picture = p.describe(6).title;
+  assert.deepEqual(plain(p.ndiLines(n[2])), ['Showing "UNIT-1 (TX-A)"', 'That is TX-A, fed by router out 7', 'Picture: ' + picture]);
+  assert.deepEqual(plain(p.ndiLines(n[3])), ['Showing "UNIT-2 (TX-AB)"', 'That is TX-AB, whose router output is not set']);
+  assert.deepEqual(plain(p.ndiLines(n[4])), ['Showing "LAPTOP (Slides)"', 'Not one of the encoders listed here']);
+  assert.deepEqual(plain(p.ndiLines(n[0])), ['Sends as "TX-A"', 'Fed by router out 7, showing ' + picture, 'Shown on Lobby decoder']);
+  assert.match(p.ndiLines(n[5])[0], /refused the sign-in/);
+  assert.match(p.ndiLines(n[6])[0], /Not signed in yet/);
+  assert.ok(plain(p.findings()).some(f => f.nav === 'devices' && /1 Magewell unit refused the saved sign-in/.test(f.t)));
+
+  // With no sign-in saved, a unit is status only, as before
+  const off = loadPage({ ...fixture.snapshot(), ndis: [{ id: 'ndi-1', place: 'Rack', name: '', up: true }] });
+  assert.match(off.ndiLines(off.ndis()[0])[0], /^Status only/);
+  assert.ok(!plain(off.findings()).some(f => /Magewell/.test(f.t)));
+});

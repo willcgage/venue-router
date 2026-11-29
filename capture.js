@@ -69,7 +69,7 @@ function parse(text) {
     snap.decks = (cfg.decks || []).map(d => ({ id: d.id, place: d.place, feed: d.feed, returns: d.returns || [] }));
     snap.convs = (cfg.convs || []).map(c => ({ id: c.id, place: c.place, feeds: c.feeds || [], returns: c.returns || [] }));
     snap.mons = (cfg.mons || []).map(m => ({ id: m.id, place: m.place, feeds: m.feeds || [] }));
-    snap.ndis = (cfg.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '' }));
+    snap.ndis = (cfg.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', feed: Number.isInteger(n.feed) ? n.feed : null }));
   } catch (e) {}
   // Floor plan pin positions, if any have been saved. The plan image itself is not embedded.
   try { snap.floor = { pins: JSON.parse(fs.readFileSync(dataFile('floor.json'), 'utf8')).pins || {}, hasImage: false, v: 0 }; } catch (e) {}

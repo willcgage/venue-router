@@ -296,8 +296,27 @@ function scopedDests(){var g=grp(space);if(g)return g.dests.slice();if(space!=='
 var history=[],pending=null,toast=null,toastTimer=null,log=[],q='',pq='',named=true,errs={};
 var PREFS={hideRooms:[],hideFloor:false,hideGear:false};
 function setPrefs(p){PREFS={hideRooms:(p&&Array.isArray(p.hideRooms)?p.hideRooms:[]).slice(),hideFloor:!!(p&&p.hideFloor),hideGear:!!(p&&p.hideGear)}}
-var DECKS=[],CONVS=[],MONS=[],NDIS=[];
-function ndiName(n){return n.name||('NDI converter'+(n.place?' in '+n.place:''))}
+var DECKS=[],CONVS=[],MONS=[],NDIS=[],MWSIGN=false;
+/* A Magewell unit, once the app is signed in to it, says whether it is an encoder or a decoder, its NDI name, and for a
+   decoder the source it is showing. A decoder's source is matched to an encoder by that NDI name, and an encoder is
+   tied to the router by the output recorded as feeding it, so a picture can be followed across the network. */
+function ndiKind(n){return n.kind==='decoder'?'NDI decoder':n.kind==='encoder'?'NDI encoder':'NDI converter'}
+function ndiName(n){return n.name||n.ndiName||(ndiKind(n)+(n.place?' in '+n.place:''))}
+function ndiFrom(n){if(n.kind!=='decoder'||!n.source)return null;var s=n.source.toLowerCase();return NDIS.filter(function(e){return e.kind==='encoder'&&e.ndiName&&s.indexOf(e.ndiName.toLowerCase())>=0}).sort(function(a,b){return b.ndiName.length-a.ndiName.length})[0]||null}
+/* What is known about a unit's connections, as lines of plain words */
+function ndiLines(n){
+  if(n.signIn==='failed')return ['It refused the sign-in, so only its status is known'];
+  if(n.signIn==='error')return ['It did not answer the sign-in, so only its status is known'];
+  if(n.signIn!=='ok')return [MWSIGN?'Not signed in yet':'Status only. Save a Magewell sign-in to see what it sends or shows'];
+  if(n.kind==='encoder'){var l=[n.ndiName?'Sends as "'+n.ndiName+'"':'Its NDI name was not reported'];
+    if(n.feed!=null&&RT.outL[n.feed]!==undefined)l.push('Fed by router out '+(n.feed+1)+', showing '+describe(n.feed).title);else l.push('The router output that feeds it is not set');
+    var w=NDIS.filter(function(d){return ndiFrom(d)===n});if(w.length)l.push('Shown on '+w.map(ndiName).join(', '));
+    return l}
+  if(!n.source)return ['No source selected'];
+  var e=ndiFrom(n),out=['Showing "'+n.source+'"'];
+  if(e){out.push('That is '+ndiName(e)+(e.feed!=null&&RT.outL[e.feed]!==undefined?', fed by router out '+(e.feed+1):', whose router output is not set'));if(e.feed!=null&&RT.outL[e.feed]!==undefined)out.push('Picture: '+describe(e.feed).title)}
+  else out.push(n.sourceNdi===false?'A preset stream, not an NDI source':'Not one of the encoders listed here');
+  return out}
 function ndiPicture(n){var s=n.signal;return s?s.h+s.scan+(Math.round(s.rate*100)/100):''}
 function liveStream(r){var s=r.live&&r.live.stream;if(!s)return null;var e=s.error?' (the switcher reports a problem)':'';
   if(s.state==='streaming')return {text:'Streaming live'+(s.service?' to '+s.service:'')+(s.bitrate?', '+s.bitrate+' Mbps':'')+e,cls:'rec',on:true};
@@ -346,7 +365,7 @@ function meta(snap){
   COMMON=Array.isArray(snap.common)&&snap.common.length?snap.common.slice():(function(){var a=[];((snap.rtr||{}).inL||[]).forEach(function(l,i){if(a.length<16&&i>=TIE_OUT&&!/^(RTR-IN-\d+|Input \d+)$/.test(l))a.push(i)});return a})();
   var pt=snap.ports||{},pdev=function(d){return {in:(d||{}).in||{},out:(d||{}).out||{}}},prm={};Object.keys(pt.rooms||{}).forEach(function(k){prm[k]=pdev(pt.rooms[k])});
   PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};VERSION=snap.version||'';PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
-  DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
+  DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];MWSIGN=!!snap.mwSignIn;if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
   /* Two switchers in one room are told apart by model. r.where keeps the plain place for editing. */
   (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];ROOMLINKS=snap.roomLinks||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
 meta(SNAP);
@@ -472,6 +491,7 @@ function findings(){
   RT.inL.forEach(function(l,i){if(/not working/i.test(l))f.push({t:'Router in '+(i+1)+' is labelled "'+l+'".'})});
   MONS.forEach(function(m){if(m.up===false)f.push({t:monName(m)+' is not answering.'});else{var sel=monInputIndex(m);if(sel!==null&&(m.feeds||[]).length&&m.feeds[sel]==null)f.push({t:monName(m)+' is switched to '+m.input+', which is not cabled from the router.'})}});
   NDIS.forEach(function(n){if(n.up===false)f.push({t:ndiName(n)+' is not answering.'})});
+  (function(){var rf=NDIS.filter(function(n){return n.up!==false&&n.signIn==='failed'}).length;if(rf)f.push({nav:'devices',t:rf+(rf===1?' Magewell unit':' Magewell units')+' refused the saved sign-in. Check the user name and password on the Devices page.'})})();
   CONVS.forEach(function(c){if(c.up===false)f.push({t:convName(c)+' is not answering.'});else if(c.pattern)f.push({t:convName(c)+' has a test pattern on ('+c.pattern+').'});else if(c.signal===false)f.push({t:convName(c)+' has no signal on its '+(c.src||'')+' input.'})});
   return f}
 /* ROOMLINKS is [{from, out, to, input}]: output "out" of room switcher "from" is cabled to input "input" of room
@@ -1293,8 +1313,8 @@ function sysModel(){
   if(other.length)R.push({key:'sys:other',kind:'end',tag:'Not in a space or device',title:other.length+' other named outputs',lines:firstFew(other.map(function(o){return outName(o)+': '+describe(o).title}),6),feed:other.length+' outputs',
     detail:other.map(function(o){return ['Router out '+(o+1)+' · '+outName(o),'showing '+describe(o).title]})});
   if(NDIS.length){var upN=NDIS.filter(function(n){return n.up!==false}).length;
-    R.push({key:'sys:ndi',kind:'ndi',tag:'On the NDI network',title:NDIS.length+(NDIS.length===1?' NDI converter':' NDI converters'),warn:LIVE&&upN<NDIS.length,lines:[LIVE?upN+' of '+NDIS.length+' answering':'Status not known in a snapshot','Status only, not part of a traced path'],feed:null,
-      detail:NDIS.map(function(n){return [ndiName(n),(n.up===false?'not answering':n.signal?'picture '+ndiPicture(n):'answering')]})})}
+    R.push({key:'sys:ndi',kind:'ndi',tag:'On the NDI network',title:NDIS.length+(NDIS.length===1?' NDI converter':' NDI converters'),warn:LIVE&&upN<NDIS.length,lines:[LIVE?upN+' of '+NDIS.length+' answering':'Status not known in a snapshot'].concat(NDIS.some(function(n){return n.signIn==='ok'})?firstFew(NDIS.filter(function(n){return n.kind==='decoder'&&n.source}).map(function(n){var e=ndiFrom(n);return ndiName(n)+': '+(e?ndiName(e):n.source)}),4):['Status only, not part of a traced path']),feed:null,
+      detail:NDIS.map(function(n){return [ndiName(n),(n.up===false?'not answering':n.signIn==='ok'?ndiLines(n).join('. '):n.signal?'picture '+ndiPicture(n):'answering')]})})}
   var nl=RT.lock?RT.lock.filter(Boolean).length:0,ndAll=allDests().filter(drifted).length;
   var rtr={key:'sys:rtr',kind:'rtr',tag:tagOf(PLACES.rtr,RT.model||'Router'),title:RT.name||'Router',dot:dot(!!c.rtr),open:'rtr',
     lines:[RT.inL.length+' inputs, '+RT.outL.length+' outputs'].concat(nl?[nl+(nl===1?' output locked':' outputs locked')]:[],NORMAL?[ndAll?ndAll+(ndAll===1?' screen differs from ':' screens differ from ')+refName():'Every screen matches '+refName()]:[]),
@@ -1501,7 +1521,19 @@ function renderPatch(){
 var ADDR={},devForm={subnet:'',ip:'',place:'',role:'room',places:{},roles:{}},devScan=null,devBusy=false,devErr='';
 var ROLE_OPTS=[['room','Room switcher or extra device'],['deck','Recorder (HyperDeck)'],['conv','Converter (Teranex)'],['mon','Monitor (SmartView)'],['ndi','NDI converter (Magewell)'],['router','Main router (replaces the current one)'],['switcher','Main switcher (replaces the current one)']];
 function roleSelect(attr,val){return '<select '+attr+'>'+ROLE_OPTS.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===val?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'}
-var roomFeedDraft={};
+var roomFeedDraft={},mwDraft={user:''},mwErr='';
+function mwCard(){
+  if(!LIVE||!NDIS.length)return '';
+  var ok=NDIS.filter(function(n){return n.signIn==='ok'}).length,bad=NDIS.filter(function(n){return n.signIn==='failed'}).length,h='<section class="card panel"><h2>Magewell sign-in'+info('mw-sign','About the Magewell sign-in',['A Magewell unit says whether it is there without a sign-in, and nothing more. Signed in, it also gives its model, its NDI name and, for a decoder, the source it is showing.','The app only reads. It never selects a source or changes a setting on a unit.','One user name and password is used for every unit. It is kept on the computer that runs the app, is never sent to a browser, and cannot be read back here: to change it, enter it again.','If a unit refuses the sign-in, the app does not keep trying, so a wrong password cannot lock a unit out.'])+'</h2>';
+  h+='<p class="note" style="margin-bottom:10px">'+(MWSIGN?'A sign-in is saved. '+ok+' of '+NDIS.length+(NDIS.length===1?' unit is':' units are')+' signed in'+(bad?', and '+bad+' refused it':'')+'.':'No sign-in is saved, so the units are shown for status only.')+'</p>';
+  h+='<form id="mw-form" class="field" autocomplete="off"><input type="text" id="mw-user" data-mw="user" value="'+esc(mwDraft.user)+'" placeholder="User name" aria-label="Magewell user name" maxlength="64" autocomplete="off" style="max-width:180px"><input type="password" id="mw-pass" placeholder="Password" aria-label="Magewell password" maxlength="128" autocomplete="new-password" style="max-width:180px"><button type="submit" class="btn primary">'+(MWSIGN?'Replace sign-in':'Save sign-in')+'</button>'+(MWSIGN?'<button type="button" class="btn" data-act="mw-remove">Remove sign-in</button>':'')+'</form>';
+  if(mwErr)h+='<p role="alert" style="color:var(--bad);font-size:13px;margin-top:6px">'+esc(mwErr)+'</p>';
+  return h+'</section>'}
+function mwSave(user,password,msg){return fetch('magewell-auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:user,password:password})}).then(function(r){if(r.ok){mwErr='';mwDraft={user:''};var fa=document.activeElement;if(fa&&fa.blur)fa.blur();say(msg);render();return}return r.text().then(function(t){mwErr=t||'The sign-in could not be saved.';render()})}).catch(function(){mwErr='The server did not answer. Try again.';render()})}
+document.addEventListener('submit',function(e){if(e.target.id!=='mw-form')return;e.preventDefault();
+  var u=$('mw-user').value.trim(),p=$('mw-pass').value;
+  if(!u||!p){mwErr='Enter both the user name and the password.';render();return}
+  $('mw-pass').value='';mwSave(u,p,'Sign-in saved. The units are being asked now.')});
 function devPost(body,okMsg){
   return fetch('devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){
     if(r.ok){devErr='';if(okMsg)say(okMsg);return true}
@@ -1568,7 +1600,7 @@ function devRows(){
   MONS.forEach(function(m){var mf=m.feeds||[];
     rows.push({id:m.id,role:'Monitor',name:m.name||'',place:m.place,model:m.model||'SmartView',size:(m.input?'on '+m.input:'input not reported')+(m.brightness!=null?', brightness '+m.brightness:'')+(m.border?', '+m.border.toLowerCase()+' border':''),ip:m.ip,up:LIVE?m.up!==false:null,mon:m,unset:!mf.length,
       conn:mf.length?'Router out '+ranges(mf):'Feed not set'})});
-  NDIS.forEach(function(n){rows.push({id:n.id,role:'NDI converter',name:n.name||'',place:n.place,model:n.model||'Magewell Pro Convert',size:n.signal?'picture '+ndiPicture(n):'picture not reported',ip:n.ip,up:LIVE?n.up!==false:null,ndi:n,conn:'Status only, not traced'})});
+  NDIS.forEach(function(n){rows.push({id:n.id,role:ndiKind(n),name:n.name||n.ndiName||'',place:n.place,model:n.model||'Magewell Pro Convert',size:n.signal?'picture '+ndiPicture(n):'picture not reported',ip:n.ip,up:LIVE?n.up!==false:null,ndi:n,conn:n.signIn==='ok'?ndiLines(n)[0]:n.signIn==='failed'?'Sign-in refused':'Status only, not traced'})});
   rows.forEach(function(r){
     r.state=r.up===null?{cls:'',text:'Snapshot'}:!r.up?{cls:'warn',text:'Not answering'}:r.deck?{cls:deckState(r.deck).cls,text:deckLine(r.deck)}:r.conv?{cls:convState(r.conv).cls,text:convState(r.conv).text}:r.ndi?{cls:'ok',text:r.ndi.signal?'Picture '+ndiPicture(r.ndi):'Answering'}:{cls:'ok',text:'Connected'};
     r.sug=r.core||r.ndi?null:suggest(r)});
@@ -1578,7 +1610,8 @@ function devEditHtml(r){
   var pick=function(id,labels,skip,help){return '<select id="'+id+'" aria-label="'+esc(help)+'">'+labels.map(function(l,i){return skip.indexOf(i)<0?'<option value="'+i+'">'+(i+1)+' · '+esc(clean(l))+'</option>':''}).join('')+'</select>'};
   var tags=function(a,labels,attrs,what){return a.length?a.map(function(i){return '<span class="chip tagx">'+(i+1)+' · '+esc(clean(labels[i]||''))+'<button type="button" class="xbtn" '+attrs+' data-port="'+i+'" aria-label="Remove '+what+' '+(i+1)+'">×</button></span>'}).join(''):'<span class="empty">nothing yet</span>'};
   h+=line('<label for="dev-place-'+esc(r.id)+'">Where it is</label>','<input type="text" id="dev-place-'+esc(r.id)+'" data-dev-place="'+esc(r.id)+'" value="'+esc(r.place||'')+'" placeholder="Rack Room" style="max-width:220px">');
-  if(r.ndi)h+=line('<label for="ndi-name-'+esc(r.id)+'">Name</label>','<input type="text" id="ndi-name-'+esc(r.id)+'" data-ndi-name="'+esc(r.id)+'" value="'+esc(r.ndi.name||'')+'" placeholder="Lobby TV decoder" style="max-width:220px"><span class="note">The unit does not give its own name without a sign-in.</span>');
+  if(r.ndi)h+=line('<label for="ndi-name-'+esc(r.id)+'">Name</label>','<input type="text" id="ndi-name-'+esc(r.id)+'" data-ndi-name="'+esc(r.id)+'" value="'+esc(r.ndi.name||'')+'" placeholder="Lobby TV decoder" style="max-width:220px"><span class="note">'+(r.ndi.signIn==='ok'?(r.ndi.ndiName?'Its NDI name is "'+esc(r.ndi.ndiName)+'". ':'')+'A name entered here is shown in its place.':'The unit does not give its own name without a sign-in.')+'</span>');
+  if(r.ndi&&r.ndi.kind==='encoder')h+=line('<label for="ndi-feed-'+esc(r.id)+'">Fed by router output</label>','<select id="ndi-feed-'+esc(r.id)+'" data-ndi-feed="'+esc(r.id)+'"><option value="">Not set</option>'+RT.outL.map(function(l,o){return '<option value="'+o+'"'+(r.ndi.feed===o?' selected':'')+'>Router out '+(o+1)+' · '+esc(clean(l))+'</option>'}).join('')+'</select><span class="note">The router output cabled to this encoder\'s input. With it set, a decoder showing this encoder can be followed back to its picture.</span>');
   if(r.core)h+=line('Tied together','<span class="note">Router outputs 1–'+TIE_IN+' feed switcher inputs 1–'+TIE_IN+'. Switcher outputs 1–'+TIE_OUT+' come back on router inputs 1–'+TIE_OUT+'.</span>');
   if(r.roomObj){var ro=r.roomObj,lk=LINKS.filter(function(l){return l.room===ro.id})[0]||{rtrOut:null,input:null};
     h+=line('<label for="rl-out-'+esc(ro.id)+'">Building feed comes from</label>','<select id="rl-out-'+esc(ro.id)+'" data-room-link="'+esc(ro.id)+'"><option value="">Not connected</option>'+RT.outL.map(function(l,o){return '<option value="'+o+'"'+(lk.rtrOut===o?' selected':'')+'>Router out '+(o+1)+' · '+esc(clean(l))+'</option>'}).join('')+'</select>');
@@ -1597,7 +1630,7 @@ function devEditHtml(r){
     h+=line('Plays back on router inputs',tags(rets,RT.inL,'data-act="deck-ret-rm" data-id="'+k.id+'"','router input')+pick('deck-ret-'+k.id,RT.inL,rets,'Router input to add for '+deckName(k))+'<button type="button" class="btn" data-act="deck-ret-add" data-id="'+k.id+'">Add</button>')}
   if(r.sug)h+=line('From the router\'s labels',r.sug.match?'<span class="chip ok">Matches</span><span class="note">The names on the router\'s ports agree with what is set here.</span>':'<span>'+esc(r.sug.text.charAt(0).toUpperCase()+r.sug.text.slice(1))+'.</span><button type="button" class="btn primary" data-act="dev-suggest" data-id="'+esc(r.id)+'">'+(r.sug.fresh?'Use this':'Replace with this')+'</button>');
   else if(!r.core&&!r.ndi)h+=line('From the router\'s labels','<span class="note">No router port is named after this device, so its cabling has to be chosen above.</span>');
-  if(r.ndi)h+=line('Connections','<span class="note">NDI travels over the network, not through the router, and the unit does not say what it sends or shows without a sign-in. It is shown for status only.</span>');
+  if(r.ndi)h+=line('Connections',r.ndi.signIn==='ok'?'<span>'+ndiLines(r.ndi).map(esc).join('<br>')+'</span>'+(r.ndi.fw?'<span class="note">'+esc(r.ndi.model)+', firmware '+esc(r.ndi.fw)+'</span>':''):'<span class="note">NDI travels over the network, not through the router. '+esc(ndiLines(r.ndi)[0])+'.</span>');
   if(!r.core)h+=line('','<button type="button" class="btn" data-act="dev-rm" data-id="'+esc(r.id)+'">Remove from the app</button>');
   return h}
 function renderDevices(){
@@ -1620,6 +1653,7 @@ function renderDevices(){
   else{
   h+='<p class="note">Select a column heading to sort. Select Edit to set where a device is and how it is cabled to the router.</p>';
   var guess=devForm.subnet||(ADDR.rtr?ADDR.rtr.split('.').slice(0,3).join('.'):'');
+  h+=mwCard();
   h+='<section class="card panel"><h2>Add devices'+info('dev-add','About adding devices',['The search finds Blackmagic routers, switchers, HyperDeck recorders, Teranex converters, SmartView monitors and Magewell NDI converters.','It asks each address on the network who it is, reads only the greeting, and changes nothing.','Devices on another network, such as an NDI network, are found by entering that network\'s first three numbers.','A second router or an extra switcher can be added as a room device. Paths are traced through the main router and switcher, and on into a room switcher whose building feed is set.'])+'</h2>';
   h+='<div class="field devline"><label class="devk" for="dev-subnet">Search a network</label><input type="text" id="dev-subnet" data-devf="subnet" value="'+esc(guess)+'" placeholder="10.0.0" aria-describedby="dev-subnet-hint" style="max-width:160px"><button type="button" class="btn primary" data-act="dev-scan">'+(devBusy?'Searching…':'Find devices')+'</button><span class="note" id="dev-subnet-hint">The first three numbers of the address.</span></div>';
   if(devScan){
@@ -1748,6 +1782,7 @@ document.addEventListener('click',function(e){
         pinSetErr='';auth.pinSet=true;auth.ok=true;connectES();say('PIN saved. Engineer view now asks for it.');render()}).catch(function(){pinSetErr='The server did not answer. Try again.';render()})}
     else if(a==='pin-remove'){pending={raw:true,yes:'Remove PIN',text:'Remove the PIN? Anyone will be able to open Engineer view and change the setup.',fn:function(){
       fetch('auth/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:''})}).then(function(r){if(!r.ok)throw 0;auth.pinSet=false;auth.ok=false;connectES();say('PIN removed. Engineer view is open to anyone.');render()}).catch(function(){say('The PIN could not be removed. Try again.','bad')})}};renderBar()}
+    else if(a==='mw-remove'){pending={raw:true,yes:'Remove sign-in',text:'Remove the saved Magewell sign-in? The units go back to status only.',fn:function(){mwSave('','','Sign-in removed.')}};renderBar()}
     else if(a==='room-feed'){var rfd=b.dataset;
       if(rfd.op==='rm')devPost({action:'room-feed',id:rfd.id,input:+rfd.port,from:null},'Saved for everyone.');
       else{var rdr=roomFeedDraft[rfd.id]||{},rfm=/^(.*)\|(\d+)$/.exec(rdr.from||'');
@@ -1842,6 +1877,8 @@ document.addEventListener('change',function(e){var t=e.target;
   else if(t.dataset.rf){(roomFeedDraft[t.dataset.rfid]=roomFeedDraft[t.dataset.rfid]||{input:'',from:''})[t.dataset.rf]=t.value}
   else if(t.dataset.roomLink){var rlo=$('rl-out-'+t.dataset.roomLink),rli=$('rl-in-'+t.dataset.roomLink);devPost({action:'room-link',id:t.dataset.roomLink,rtrOut:rlo.value===''?null:+rlo.value,input:rli.value===''?null:+rli.value},'Saved for everyone.')}
   else if(t.dataset.deckFeed){devPost({action:'deck-feed',id:t.dataset.deckFeed,port:t.value===''?null:+t.value},'Saved for everyone.')}
+  else if(t.dataset.ndiFeed){devPost({action:'ndi-feed',id:t.dataset.ndiFeed,feed:t.value===''?null:+t.value},'Saved for everyone.')}
+  else if(t.dataset.mw){mwDraft[t.dataset.mw]=t.value}
   else if(t.dataset.ndiName){devPost({action:'ndi-name',id:t.dataset.ndiName,name:t.value.trim()},'Saved for everyone.')}
   else if(t.dataset.devPlace){var dv=t.value.trim();if(!dv){devErr='A device needs a place.';render();return}devPost({action:'place',id:t.dataset.devPlace,place:dv},'Saved for everyone.')}
   else if(t.dataset.devf){var dk=t.dataset.devf;if(dk.indexOf('r:')===0)devForm.roles[dk.slice(2)]=t.value;else if(dk==='role')devForm.role=t.value}
@@ -1893,6 +1930,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

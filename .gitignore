@@ -11,6 +11,7 @@ ports.json
 panels.json
 label-history.json
 auth.json
+magewell-auth.json
 floor.json
 floor-image.bin
 normal-service.json

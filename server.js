@@ -303,13 +303,28 @@ function probeConv(ip, ms) {
   });
 }
 
-// Magewell Pro Convert (an NDI encoder or decoder). Everything here is a plain web request that needs no sign-in.
-function mwGet(ip, pathName, ms, raw) {
+// Magewell Pro Convert (an NDI encoder or decoder), over its own web interface. Whether a unit is there and what
+// picture it reports need no sign-in. Its model, its NDI name and, for a decoder, the source it is showing do.
+//
+// With a sign-in saved, the app signs in and asks three things: "get-summary-info", "get-channel" and nothing else.
+// It never sends a request that changes a unit: no source is selected, no setting is written.
+//
+// The sign-in is kept in magewell-auth.json as the user name and the MD5 of the password, which is the form the unit
+// itself asks for. It is never put in the feed, never sent to a browser and never written to the log.
+const MW_FILE = dataFile('magewell-auth.json');
+const MW_POLL_MS = +process.env.VENUE_MW_POLL_MS || 10000;
+let mwAuth = null, mwGen = 0;
+try { const m = JSON.parse(fs.readFileSync(MW_FILE, 'utf8')); if (m && typeof m.user === 'string' && m.user && /^[0-9a-f]{32}$/.test(m.hash)) mwAuth = { user: m.user, hash: m.hash }; } catch (e) {}
+function mwGet(ip, pathName, ms, raw, sid) {
   return new Promise(resolve => {
-    const q = http.get({ host: ip, port: 80, path: pathName, timeout: ms }, res => {
+    // An address may carry its own port
+    const at = /^(.*):(\d+)$/.exec(ip);
+    const q = http.get({ host: at ? at[1] : ip, port: at ? +at[2] : 80, path: pathName, timeout: ms, headers: sid ? { Cookie: 'sid=' + sid } : {} }, res => {
       let b = ''; res.setEncoding('utf8');
       res.on('data', d => { if (b.length < 20000) b += d; });
-      res.on('end', () => { if (raw) return resolve({ server: String(res.headers.server || ''), body: b }); try { resolve(JSON.parse(b)); } catch (e) { resolve(null); } });
+      res.on('end', () => {
+        if (raw === 'login') { let j = null; try { j = JSON.parse(b); } catch (e) {} const c = /(?:^|[;,\s])sid=([\w-]{8,128})/.exec([].concat(res.headers['set-cookie'] || []).join(',')); return resolve(j ? { status: j.status, sid: c ? c[1] : null } : null); }
+        if (raw) return resolve({ server: String(res.headers.server || ''), body: b }); try { resolve(JSON.parse(b)); } catch (e) { resolve(null); } });
     });
     q.on('error', () => resolve(null)); q.on('timeout', () => { q.destroy(); resolve(null); });
   });
@@ -324,11 +339,46 @@ async function probeNdi(ip, ms) {
 }
 // Watches one unit: asks every ten seconds whether it is there and what picture it reports.
 function magewell(ip, onChange) {
-  const st = { model: 'Magewell Pro Convert', signal: null, up: false };
-  let closed = false, timer = null, last = '', misses = 0;
+  // signIn is "off" (none saved), "ok", "failed" (the unit refused the name or password) or "error" (no usable answer)
+  const blank = () => ({ signIn: 'off', kind: null, model: 'Magewell Pro Convert', fw: '', ndiName: '', source: '', sourceNdi: null });
+  const st = { ...blank(), signal: null, up: false };
+  let closed = false, timer = null, last = '', misses = 0, busy = false;
+  let sid = null, gen = -1, refusedGen = -1;
+  const text = v => (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 120);
+  // What a signed-in unit says about itself. Only ever asks; see the note above mwGet.
+  async function details() {
+    if (!mwAuth) { sid = null; return blank(); }
+    // A refused sign-in is not tried again until the saved sign-in changes, so a wrong password cannot lock a unit out
+    if (refusedGen === mwGen) return { ...blank(), signIn: 'failed' };
+    if (gen !== mwGen) { sid = null; gen = mwGen; }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!sid) {
+        const l = await mwGet(ip, '/mwapi?method=login&id=' + encodeURIComponent(mwAuth.user) + '&pass=' + mwAuth.hash, 4000, 'login');
+        if (l && l.status === 36) { refusedGen = mwGen; return { ...blank(), signIn: 'failed' }; }
+        if (!l || l.status !== 0 || !l.sid) return { ...blank(), signIn: 'error' };
+        sid = l.sid;
+      }
+      const sum = await mwGet(ip, '/mwapi?method=get-summary-info', 4000, false, sid);
+      if (sum && sum.status === 37) { sid = null; continue; }   // the session ran out: sign in once more
+      if (!sum || sum.status !== 0) return { ...blank(), signIn: 'error' };
+      const dev = sum.device || {}, ndi = sum.ndi || {};
+      // An encoder reports the state of its input; a decoder has none
+      const out = { signIn: 'ok', kind: 'input-state' in dev ? 'encoder' : 'decoder', model: [text(dev.name), text(dev.model)].filter(Boolean).join(' ') || 'Magewell Pro Convert', fw: text(dev['fw-version']), ndiName: text(ndi.name), source: '', sourceNdi: null };
+      if (out.kind === 'decoder') {
+        const ch = await mwGet(ip, '/mwapi?method=get-channel', 4000, false, sid);
+        if (ch && ch.status === 0) { out.source = text(ch.name); out.sourceNdi = ch['ndi-name'] === true ? true : ch['ndi-name'] === false ? false : null; }
+        else { out.source = st.source; out.sourceNdi = st.sourceNdi; }
+      }
+      return out;
+    }
+    return { ...blank(), signIn: 'error' };
+  }
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearTimeout(timer); } });
+  // Asks again now, for when the saved sign-in has just changed
+  Object.defineProperty(st, 'kick', { enumerable: false, value: () => { if (closed || busy) return; clearTimeout(timer); poll(); } });
   async function poll() {
     if (closed) return;
+    busy = true;
     const ping = await mwGet(ip, '/mwapi?method=ping', 4000);
     const ok = !!ping && ping.status === 0;
     misses = ok ? 0 : misses + 1;
@@ -339,11 +389,15 @@ function magewell(ip, onChange) {
     }
     if (closed) return;
     // One missed answer is not treated as the unit going away
+    const more = ok ? await details() : null;
+    busy = false;
+    if (closed) return;
     st.up = ok || (st.up && misses < 2);
     st.signal = st.up ? signal : null;
-    const now = JSON.stringify([st.up, st.signal]);
+    if (more) Object.assign(st, more); else if (!st.up || !mwAuth) Object.assign(st, blank(), mwAuth ? { signIn: st.signIn } : {});
+    const now = JSON.stringify([st.up, st.signal, st.signIn, st.kind, st.model, st.fw, st.ndiName, st.source, st.sourceNdi]);
     if (now !== last) { last = now; onChange(); }
-    timer = setTimeout(poll, 10000);
+    timer = setTimeout(poll, MW_POLL_MS);
   }
   poll();
   return st;
@@ -667,7 +721,7 @@ async function renameRouterPorts(body) {
   return { done: done.length, failed };
 }
 
-const GUARDED = ['/normal', '/spaces', '/prefs', '/devices', '/floor-image', '/floor-pins', '/ports', '/labels', '/panels'];
+const GUARDED = ['/normal', '/spaces', '/prefs', '/devices', '/floor-image', '/floor-pins', '/ports', '/labels', '/panels', '/magewell-auth'];
 
 const clients = new Map();
 let lastBody = '', lastJson = null, lastPublic = null, timer = null;
@@ -696,7 +750,7 @@ function push() {
     decks: decks.map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns, ...d.st, up: d.st.up })),
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
-    ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, ...n.st, up: n.st.up })),
+    ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up })), mwSignIn: !!mwAuth,
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
   const body = JSON.stringify(data);
   if (body === lastBody) return;
@@ -717,8 +771,9 @@ let convs = (venue.convs || []).map(c => ({ id: c.id, place: c.place, ip: c.ip, 
 const saveConvs = () => { venue.convs = convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns })); };
 let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds || [], st: smartview(m.ip, changed) }));
 const saveMons = () => { venue.mons = mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds })); };
-let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, st: magewell(n.ip, changed) }));
-const saveNdis = () => { venue.ndis = ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip })); };
+// feed is the router output cabled to an encoder's input, counted from 0, or null
+let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, feed: Number.isInteger(n.feed) && n.feed >= 0 ? n.feed : null, st: magewell(n.ip, changed) }));
+const saveNdis = () => { venue.ndis = ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed === undefined ? null : n.feed })); };
 // Works out which router output feeds a monitor from its name: a monitor named MON-12 matches a label such as "MON 12".
 function guessMonFeeds(name) {
   const num = (String(name || '').match(/(\d{3,})/) || [])[1];
@@ -764,8 +819,13 @@ async function deviceChange(body) {
   const place = String(body.place || '').trim().slice(0, 60);
   // NDI converters: their place, the name you give them (they report none without signing in), and removing them
   const nd = ndis.find(x => x.id === body.id);
-  if (nd && (body.action === 'place' || body.action === 'ndi-name' || body.action === 'remove')) {
+  if (nd && (body.action === 'place' || body.action === 'ndi-name' || body.action === 'ndi-feed' || body.action === 'remove')) {
     if (body.action === 'place') { if (!place) throw new Error('Enter where the device is.'); nd.place = place; }
+    else if (body.action === 'ndi-feed') {
+      const f = body.feed === null || body.feed === '' || body.feed === undefined ? null : +body.feed;
+      if (f !== null && !(Number.isInteger(f) && f >= 0 && f < 1000)) throw new Error('Choose a router output.');
+      nd.feed = f;
+    }
     else if (body.action === 'ndi-name') nd.name = String(body.name || '').trim().slice(0, 60);
     else { nd.st.stop(); ndis = ndis.filter(x => x !== nd); }
     saveNdis(); saveVenue(); lastBody = ''; changed();
@@ -1018,6 +1078,25 @@ http.createServer((req, res) => {
     readBody(req, 256 * 1024).then(buf => renamePorts(JSON.parse(buf.toString('utf8'))))
       .then(out => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(out)); lastBody = ''; push(); })
       .catch(e => { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(e && e.message ? e.message : 'That did not work.'); });
+    return;
+  }
+  if (url === '/magewell-auth' && req.method === 'POST') {
+    // { user, password } saves the sign-in for every Magewell unit; both empty takes it away. Nothing here is logged
+    // or sent back, and only the MD5 the unit asks for is kept.
+    readBody(req, 4096).then(buf => {
+      const b = JSON.parse(buf.toString('utf8')) || {}, user = String(b.user || '').trim(), pass = typeof b.password === 'string' ? b.password : '';
+      if (!user && !pass) { mwAuth = null; try { fs.unlinkSync(MW_FILE); } catch (e) {} log('An engineer removed the Magewell sign-in.'); }
+      else {
+        if (!user || user.length > 64 || /[\u0000-\u001f]/.test(user)) { res.writeHead(400); res.end('Enter the user name.'); return; }
+        if (!pass || pass.length > 128) { res.writeHead(400); res.end('Enter the password.'); return; }
+        mwAuth = { user, hash: crypto.createHash('md5').update(pass, 'utf8').digest('hex') };
+        fs.writeFileSync(MW_FILE, JSON.stringify(mwAuth));
+        log('An engineer saved a Magewell sign-in.');
+      }
+      mwGen++;
+      ndis.forEach(n => n.st.kick());
+      res.writeHead(204); res.end(); lastBody = ''; changed();
+    }).catch(() => { res.writeHead(400); res.end('Bad sign-in'); });
     return;
   }
   if (url === '/panels' && req.method === 'POST') {

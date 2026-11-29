@@ -2,6 +2,7 @@
 // will not write to a router.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs'), path = require('path');
 const { startApp } = require('./helpers');
 const fixture = require('./fixture');
 
@@ -348,4 +349,112 @@ test('a link from one room switcher into another is saved, replaced and removed'
   r = await app.post('/devices', { action: 'remove', id: 'b' });
   assert.equal(r.status < 300, true, r.text);
   assert.deepEqual(app.file('venue.json').roomLinks, []);
+});
+
+// A pretend Magewell unit. It answers "ping" and the picture question to anyone, and everything else only to a session
+// that signed in with the right name and the MD5 of the right password, as the real unit does. It keeps a list of
+// every method it was asked for.
+function pretendMagewell(kind, { user = 'Admin', password = 'right-one' } = {}) {
+  const asked = [], sessions = new Set();
+  const md5 = require('crypto').createHash('md5').update(password).digest('hex');
+  let n = 0;
+  const server = require('http').createServer((req, res) => {
+    const u = new URL(req.url, 'http://x'), m = u.searchParams.get('method');
+    if (u.pathname === '/') { res.setHeader('Server', 'Magewell Embedded HTTP Server'); res.end('<title>Pro Convert</title>'); return; }
+    asked.push(m);
+    const sid = (/sid=([\w-]+)/.exec(req.headers.cookie || '') || [])[1];
+    const send = o => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(o)); };
+    if (m === 'ping') return send({ status: 0 });
+    if (m === 'get-signal-info') return send({ status: 0, 'video-info': { width: 1920, height: 1080, scan: 'progressive', 'field-rate': 5994 } });
+    if (m === 'login') {
+      if (u.searchParams.get('id') !== user || u.searchParams.get('pass') !== md5) return send({ status: 36 });
+      const s = 'session' + (++n) + 'abcdefgh'; sessions.add(s); res.setHeader('Set-Cookie', 'sid=' + s + '; path=/'); return send({ status: 0 });
+    }
+    if (!sessions.has(sid)) return send({ status: 37 });
+    if (m === 'get-summary-info') return send(kind === 'encoder'
+      ? { status: 0, device: { name: 'Pro Convert', model: 'SDI TX', 'fw-version': '1.1.72', 'input-state': 'locked' }, ndi: { name: 'TX-A', enabled: true, 'num-clients': 2 } }
+      : { status: 0, device: { name: 'Pro Convert', model: 'NDI to HDMI', 'fw-version': '1.1.157' }, ndi: { name: 'RX-1', connected: true } });
+    if (m === 'get-channel') return kind === 'decoder' ? send({ status: 0, name: 'UNIT-1 (TX-A)', 'ndi-name': true }) : send({ status: 9 });
+    send({ status: 9 });
+  });
+  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
+    port: server.address().port, asked,
+    forget: () => sessions.clear(),   // the unit drops every session, as it does when it restarts
+    close: () => new Promise(r => { server.closeAllConnections && server.closeAllConnections(); server.close(r); }),
+  })));
+}
+
+test('the app signs in to Magewell units, only reads, and keeps the sign-in to itself', async t => {
+  const enc = await pretendMagewell('encoder'), dec = await pretendMagewell('decoder');
+  const app = await startApp({ env: { VENUE_MW_POLL_MS: '120' }, ndis: [
+    { id: 'ndi-1', place: 'Rack', name: '', ip: '127.0.0.1:' + enc.port, feed: 6 },
+    { id: 'ndi-2', place: 'Lobby', name: 'Lobby decoder', ip: '127.0.0.1:' + dec.port },
+  ] });
+  t.after(async () => { await app.stop(); await enc.close(); await dec.close(); });
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const until = async check => { for (let i = 0; i < 60; i++) { const f = await app.feed(); if (check(f)) return f; await wait(100); } throw new Error('the feed never showed it'); };
+
+  // No sign-in saved: status only, and the units are asked nothing that needs one
+  let f = await until(x => x.ndis.every(n => n.up));
+  assert.equal(f.mwSignIn, false);
+  assert.deepEqual(f.ndis.map(n => [n.signIn, n.kind, n.ndiName, n.source]), [['off', null, '', ''], ['off', null, '', '']]);
+  assert.deepEqual([...new Set(enc.asked.concat(dec.asked))].sort(), ['get-signal-info', 'ping']);
+
+  // A wrong password is refused, said so, and not tried again
+  let r = await app.post('/magewell-auth', { user: 'Admin', password: 'wrong-one' });
+  assert.equal(r.status, 204);
+  f = await until(x => x.ndis.every(n => n.signIn === 'failed'));
+  assert.equal(f.mwSignIn, true);
+  await wait(600);
+  assert.equal(enc.asked.filter(m => m === 'login').length, 1, 'one refused sign-in, then no more');
+  assert.equal(dec.asked.filter(m => m === 'login').length, 1);
+
+  // The right one: kind, model, NDI name and, for the decoder, what it is showing
+  r = await app.post('/magewell-auth', { user: 'Admin', password: 'right-one' });
+  assert.equal(r.status, 204);
+  f = await until(x => x.ndis.every(n => n.signIn === 'ok'));
+  assert.deepEqual(f.ndis.map(n => [n.kind, n.model, n.fw, n.ndiName, n.source, n.sourceNdi, n.feed]), [
+    ['encoder', 'Pro Convert SDI TX', '1.1.72', 'TX-A', '', null, 6],
+    ['decoder', 'Pro Convert NDI to HDMI', '1.1.157', 'RX-1', 'UNIT-1 (TX-A)', true, null],
+  ]);
+
+  // A unit that forgets the session is signed in to again, without fuss
+  const before = dec.asked.filter(m => m === 'login').length;
+  dec.forget();
+  await wait(500);
+  assert.equal(dec.asked.filter(m => m === 'login').length, before + 1);
+  assert.equal((await app.feed()).ndis[1].signIn, 'ok');
+
+  // Only ever asked, never told: nothing that sets, selects, adds or removes
+  assert.deepEqual([...new Set(enc.asked)].sort(), ['get-signal-info', 'get-summary-info', 'login', 'ping']);
+  assert.deepEqual([...new Set(dec.asked)].sort(), ['get-channel', 'get-signal-info', 'get-summary-info', 'login', 'ping']);
+
+  // The password is nowhere: not in the saved file, not in the feed, not in the log
+  const saved = fs.readFileSync(path.join(app.dir, 'magewell-auth.json'), 'utf8');
+  const hash = require('crypto').createHash('md5').update('right-one').digest('hex');
+  assert.deepEqual(JSON.parse(saved), { user: 'Admin', hash });
+  for (const [where, text] of [['the file', saved], ['the feed', JSON.stringify(await app.feed())], ['the log', app.log()], ['venue.json', JSON.stringify(app.file('venue.json'))]]) {
+    assert.ok(!text.includes('right-one') && !text.includes('wrong-one'), 'a password is in ' + where);
+    if (where !== 'the file') assert.ok(!text.includes(hash), 'the hash is in ' + where);
+  }
+
+  // Which router output feeds an encoder is saved with the unit
+  r = await app.post('/devices', { action: 'ndi-feed', id: 'ndi-1', feed: 3 });
+  assert.equal(r.status < 300, true, r.text);
+  assert.equal(app.file('venue.json').ndis[0].feed, 3);
+  r = await app.post('/devices', { action: 'ndi-feed', id: 'ndi-1', feed: 'lots' });
+  assert.equal(r.status >= 400, true);
+
+  // Missing halves are refused; both empty removes the sign-in and the units go back to status only
+  assert.equal((await app.post('/magewell-auth', { user: 'Admin', password: '' })).status, 400);
+  assert.equal((await app.post('/magewell-auth', { user: '', password: 'x' })).status, 400);
+  assert.equal((await app.post('/magewell-auth', { user: '', password: '' })).status, 204);
+  f = await until(x => x.ndis.every(n => n.signIn === 'off'));
+  assert.equal(f.mwSignIn, false);
+  assert.equal(fs.existsSync(path.join(app.dir, 'magewell-auth.json')), false);
+  assert.deepEqual(f.ndis.map(n => [n.kind, n.ndiName, n.source]), [[null, '', ''], [null, '', '']]);
+
+  // With a PIN set, saving a sign-in needs it
+  await app.post('/auth/pin', { pin: '482915' });
+  assert.equal((await app.post('/magewell-auth', { user: 'Admin', password: 'right-one' })).status, 401);
 });
