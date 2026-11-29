@@ -160,6 +160,13 @@ test('patch panels are saved, cleaned, and kept from people without the PIN', as
   // A saved normal is kept as one entry per jack, cleaned the same way as a patch
   await app.post('/panels', [{ id: 'a', name: 'A', jacks: [{ patch: { dir: 'out', port: 6 } }, {}, {}], normal: [{ dir: 'out', port: 6 }, { dir: 'nowhere', port: 1 }] }]);
   assert.deepEqual(app.file('panels.json')[0].normal, [{ dir: 'out', port: 6 }, null, null]);
+  // A router port's own jack, a position with no jack, and the layout are kept; anything else about them is dropped
+  await app.post('/panels', [{ id: 'a', name: 'A', row: 24, block: 4.5, jacks: [
+    { label: 'OUT-7', to: 'ignored', patch: { dir: 'out', port: 1 }, rtr: { dir: 'out', port: 6 } },
+    { label: 'ignored', none: true }, { label: 'L', rtr: { dir: 'up', port: 1 }, none: 'yes' }] }]);
+  assert.deepEqual(app.file('panels.json')[0], { id: 'a', name: 'A', place: '', jacks: [
+    { label: 'OUT-7', to: '', patch: null, rtr: { dir: 'out', port: 6 } },
+    { label: '', to: '', patch: null, none: true }, { label: 'L', to: '', patch: null }], row: 24 });
   await app.post('/panels', saved);
   assert.equal(saved[1].name, 'Patch panel');
   assert.deepEqual((await app.feed()).panels[0].jacks[0].patch, { dir: 'out', port: 6 });

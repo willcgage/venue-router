@@ -148,7 +148,11 @@ tr.devedit>td{background:var(--surface-2);padding:14px 16px}
 .devline>*{min-height:36px;display:inline-flex;align-items:center}
 .devk{flex:none;width:200px;font-weight:500;font-size:13px;color:var(--ink)}
 .sysdl{margin:0;display:flex;flex-direction:column;gap:4px;font-size:13px}.sysdl div{display:flex;gap:12px;flex-wrap:wrap}.sysdl dt{flex:none;width:240px;color:var(--ink-2)}.sysdl dd{margin:0;flex:1;min-width:200px}
-.jacks{display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}
+.jacks{display:flex;flex-direction:column;gap:8px;margin:14px 0}
+.jackrow{display:flex;flex-wrap:wrap;gap:5px}
+.jack.gap{margin-left:12px}
+.jack.rtr{border-radius:50%}
+.jack.none{border:1.5px dotted var(--line);background:transparent;color:var(--ink-3);opacity:.7}
 .jack{width:36px;height:36px;border-radius:6px;border:1.5px solid var(--brand);background:var(--brand-soft);color:var(--ink);font-size:12px;font-variant-numeric:tabular-nums;padding:0;cursor:pointer}
 .jack.open{border-style:dashed;border-color:var(--ink-3);background:var(--surface);color:var(--ink-3)}
 .jack.bad{border-color:var(--warn);background:var(--warn-soft)}
@@ -689,9 +693,20 @@ function firstFew(a,n){return a.length>n?a.slice(0,n).concat(['and '+(a.length-n
 /* ---------- patch panels ---------- */
 /* A patch panel is a row of jacks in a rack. Each jack has a fixed cable going somewhere, usually a wall plate, and may be
    patched to a router port with a short cable. Nothing reports any of that, so it is recorded here by a person:
-   PANELS is [{id, name, place, jacks: [{label, to, patch: {dir, port} or null}]}]. A jack with no patch is open. */
-var panelEdit=null,panelSet=null,panelNew={name:'',place:'',count:'24'},panelErr='',panelOpenOnly=false;
+   PANELS is [{id, name, place, jacks: [{label, to, patch: {dir, port} or null}]}]. A jack with no patch is open.
+   Some panels bring the router's own ports out as jacks too, so a patch cable runs from one jack to another. Such a jack
+   has rtr: {dir, port} and no patch of its own: the patch is recorded on the line at the other end of the cable. A
+   position with no jack fitted has none: true. A panel may have row and block, the number of jacks in a row and in a
+   block, so it is drawn the way it looks in the rack. */
+var panelEdit=null,panelSet=null,panelNew={name:'',place:'',count:'24'},panelErr='',panelOpenOnly=false,panelImport=null;
 function patchOf(dir,n){for(var i=0;i<PANELS.length;i++){var js=PANELS[i].jacks;for(var j=0;j<js.length;j++){var p=js[j].patch;if(p&&p.dir===dir&&p.port===n)return {panel:PANELS[i],jack:js[j],idx:j}}}return null}
+function rtrJack(dir,n){for(var i=0;i<PANELS.length;i++){var js=PANELS[i].jacks;for(var j=0;j<js.length;j++){var r=js[j].rtr;if(r&&r.dir===dir&&r.port===n)return {panel:PANELS[i],jack:js[j],idx:j}}}return null}
+/* What is plugged into a router port's own jack: the line that records a patch to that port */
+function pluggedInto(j){return j.rtr?patchOf(j.rtr.dir,j.rtr.port):null}
+function jackOpen(j){return j.none?false:j.rtr?!pluggedInto(j):!j.patch}
+function viaText(j){var o=j.patch&&rtrJack(j.patch.dir,j.patch.port);return o&&o.jack.label?', through '+o.jack.label:''}
+function viaLine(j){var o=j.patch&&rtrJack(j.patch.dir,j.patch.port);return o?['Patch cable '+(j.patch.dir==='out'?'from ':'to ')+jackName(o)]:[]}
+function jackSays(j){var pl=pluggedInto(j);return j.none?'no jack fitted':j.rtr?'the jack for '+portText(j.rtr)+(pl?', patched to '+jackName(pl):', nothing plugged in'):j.patch?'patched to '+portText(j.patch)+viaText(j):'open'}
 function jackName(pj){return pj.jack.label||('jack '+(pj.idx+1))}
 function patchText(pj){return pj.panel.name+' · '+jackName(pj)+(pj.jack.to?', to '+pj.jack.to:'')}
 function portText(p){var l=(p.dir==='in'?RT.inL:RT.outL)[p.port];return 'Router '+(p.dir==='in'?'in ':'out ')+(p.port+1)+(l!==undefined?' · '+l:'')}
@@ -702,44 +717,106 @@ function patchClash(panel,idx){var p=panel.jacks[idx].patch,hits=[];if(!p)return
    now is not that, whether it was moved, unplugged, or plugged in where nothing normally goes. */
 function samePatch(a,b){return (!a&&!b)||(!!a&&!!b&&a.dir===b.dir&&a.port===b.port)}
 function jackDiffers(panel,k){return Array.isArray(panel.normal)&&!samePatch(panel.jacks[k].patch,panel.normal[k])}
-function panelStats(panel){var open=0,clash=0,diff=0;panel.jacks.forEach(function(j,k){if(!j.patch)open++;else if(patchClash(panel,k).length)clash++;if(jackDiffers(panel,k))diff++});return {open:open,clash:clash,diff:diff}}
-function panelBox(pj){return {kind:'dev',tag:(pj.panel.place?pj.panel.place+' · ':'')+'Patch panel',title:pj.panel.name,lines:['Jack '+(pj.idx+1)+(pj.jack.label?' · '+pj.jack.label:'')].concat(pj.jack.to?['To '+pj.jack.to]:[],jackDiffers(pj.panel,pj.idx)?['Not the normal patch']:[]),warn:jackDiffers(pj.panel,pj.idx)}}
+function panelStats(panel){var open=0,clash=0,diff=0;panel.jacks.forEach(function(j,k){if(jackOpen(j))open++;else if(j.patch&&patchClash(panel,k).length)clash++;if(jackDiffers(panel,k))diff++});return {open:open,clash:clash,diff:diff}}
+function panelBox(pj){return {kind:'dev',tag:(pj.panel.place?pj.panel.place+' · ':'')+'Patch panel',title:pj.panel.name,lines:['Jack '+(pj.idx+1)+(pj.jack.label?' · '+pj.jack.label:'')].concat(pj.jack.to?['To '+pj.jack.to]:[],viaLine(pj.jack),jackDiffers(pj.panel,pj.idx)?['Not the normal patch']:[]),warn:jackDiffers(pj.panel,pj.idx)}}
+/* Panels as a spreadsheet file, one row per jack, and back again. Router ports are written "Router out 12". */
+function patchWord(p){return p?'Router '+(p.dir==='in'?'in ':'out ')+(p.port+1):''}
+function readPatchWord(v){var m=/^\s*(?:router\s+)?(in|out)(?:put)?\s*[-#]?\s*(\d+)(?!\d)/i.exec(v||'');return m&&+m[2]>=1&&+m[2]<=1000?{dir:m[1].toLowerCase(),port:+m[2]-1}:null}
+function jackKindWord(j){return j.none?'No jack':j.rtr?patchWord(j.rtr):'Line'}
+function panelsCsv(){
+  var lines=[['Panel','Where','Jacks in a row','Jacks in a block','Jack','Label','This position is','Goes to','Patched to']];
+  PANELS.forEach(function(p){p.jacks.forEach(function(j,k){lines.push([p.name,p.place,p.row||'',p.block||'',k+1,j.label,jackKindWord(j),j.rtr||j.none?'':j.to,j.rtr||j.none?'':(j.patch?patchWord(j.patch):'Open')])})});
+  return '﻿'+lines.map(function(l){return l.map(csvCell).join(',')}).join('\r\n')+'\r\n'}
+/* Reads a panels file against what is recorded now. Returns {changes, warn, added, next}: next is the whole list as it
+   would be saved. A panel is matched by its name; one not here yet is added. Jacks not in the file are left alone, and
+   so is a column the file does not have. Nothing is saved here. */
+function readPanelsCsv(text){
+  var rows=parseCsv(text),warn=[],changes=[],added=[];
+  if(rows.length<2)return {error:'That file has no rows. It needs a row of headings, then one row for each jack.'};
+  var head=rows[0].map(function(x){return x.trim().toLowerCase()}),col=function(n){return head.indexOf(n)},cP=col('panel'),cJ=col('jack'),cW=col('where'),cR=col('jacks in a row'),cB=col('jacks in a block'),cL=col('label'),cK=col('this position is'),cT=col('goes to'),cX=col('patched to');
+  if(cP<0||cJ<0)return {error:'That file needs a "Panel" column and a "Jack" column. Export the panels to see the layout, or add those headings.'};
+  var next=JSON.parse(JSON.stringify(PANELS)),isNew={},skipped=0,full=false,num=function(v){v=String(v||'').trim();return /^\d+$/.test(v)&&+v>=1&&+v<=200?+v:0};
+  rows.slice(1).forEach(function(r,ri){var cell=function(c){return c<0?'':String(r[c]===undefined?'':r[c]).replace(/[\u0000-\u001f]/g,' ').trim()},name=cell(cP).slice(0,60),n=num(cell(cJ));
+    if(!name||!n){skipped++;return}
+    var p=next.filter(function(x){return x.name.toLowerCase()===name.toLowerCase()})[0];
+    if(!p){if(next.length>=40){full=true;return}p={id:'panel-'+Date.now().toString(36)+'-'+ri,name:name,place:'',jacks:[]};next.push(p);isNew[p.id]=1;added.push(name)}
+    name=p.name;
+    var set=function(key,c,title,parse){if(c<0||cell(c)==='')return;var v=parse(cell(c));if(v===null){warn.push(name+': "'+cell(c)+'" is not a number from 1 to 200, so '+title.toLowerCase()+' is left as it is.');return}if((p[key]||'')!==v){if(!isNew[p.id])changes.push({label:name,diffs:[{name:title,from:String(p[key]||''),to:String(v)}]});p[key]=v}};
+    set('place',cW,'Where',function(v){return v.slice(0,60)});set('row',cR,'Jacks in a row',function(v){return num(v)||null});set('block',cB,'Jacks in a block',function(v){return num(v)||null});
+    while(p.jacks.length<n){p.jacks.push({label:'',to:'',patch:null});if(Array.isArray(p.normal))p.normal.push(null)}
+    var old=p.jacks[n-1],j={label:old.label,to:old.to,patch:old.patch};if(old.rtr)j.rtr=old.rtr;if(old.none)j.none=true;
+    if(cK>=0){var kw=cell(cK),own=readPatchWord(kw);delete j.rtr;delete j.none;
+      if(/^(no jack|empty|blank|none)/i.test(kw))j.none=true;else if(own)j.rtr=own;else if(kw&&!/^line/i.test(kw))warn.push(name+' jack '+n+': "'+kw+'" is not Line, No jack or a router port, so it is taken as a line.')}
+    if(cL>=0)j.label=cell(cL).slice(0,40);
+    if(cT>=0)j.to=cell(cT).slice(0,80);
+    if(cX>=0){var pw=cell(cX),pp=readPatchWord(pw);if(pp)j.patch=pp;else if(!pw||/^open/i.test(pw))j.patch=null;else warn.push(name+' jack '+n+': "'+pw+'" is not a router port, so the patch is left as it is. Write it like "Router out 12".')}
+    if(j.none){j.label='';j.to='';j.patch=null}else if(j.rtr){j.to='';j.patch=null}
+    var d=[],was=function(a,b,title){if(a!==b)d.push({name:title,from:a,to:b})};
+    was(old.label,j.label,'Label');was(jackKindWord(old),jackKindWord(j),'This position is');was(old.to,j.to,'Goes to');was(old.patch?patchWord(old.patch):(old.rtr||old.none?'':'Open'),j.patch?patchWord(j.patch):(j.rtr||j.none?'':'Open'),'Patched to');
+    p.jacks[n-1]=j;if(d.length&&!isNew[p.id])changes.push({label:name+' · jack '+n,diffs:d})});
+  if(skipped)warn.push(skipped+(skipped===1?' row has':' rows have')+' no panel name or no jack number from 1 to 200, and '+(skipped===1?'is':'are')+' skipped.');
+  if(full)warn.push('There is room for 40 panels. Rows for panels beyond that are skipped.');
+  next.forEach(function(p){if(isNew[p.id])changes.push({label:p.name,diffs:[{name:'New panel',from:'',to:p.jacks.length+(p.jacks.length===1?' jack':' jacks')+(p.place?', '+p.place:'')}]})});
+  /* The same router port on two lines cannot both be right; say so before it is saved */
+  var seen={};next.forEach(function(p){p.jacks.forEach(function(j,k){if(!j.patch)return;var key=j.patch.dir+':'+j.patch.port;if(seen[key])warn.push(patchWord(j.patch)+' is on both '+seen[key]+' and '+p.name+' jack '+(k+1)+'. Both will be marked to check.');else seen[key]=p.name+' jack '+(k+1)})});
+  return {changes:changes,warn:warn,added:added,next:next}}
 function savePanels(msg){
   if(!LIVE)return;
   fetch('panels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(PANELS)}).then(function(r){if(!r.ok)throw 0;panelErr='';if(msg)say(msg)}).catch(function(){panelErr='The patch panels could not be saved. Try again.';render()})}
 function renderPanels(){
   var h='';
   if(panelErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(panelErr)+'</p>';
+  if(panelImport){var pi=panelImport;
+    h+='<section class="card panel"><h2>Import from '+esc(pi.name||'file')+'</h2>';
+    if(pi.error)h+='<p class="note">'+esc(pi.error)+'</p><div class="field" style="margin-top:10px"><button type="button" class="btn" data-act="panels-import-drop">Close</button></div>';
+    else{var nj=pi.changes.filter(function(c){return c.label.indexOf(' · jack ')>=0}).length;
+      h+='<p class="note" style="margin-bottom:8px">'+(pi.changes.length?(pi.added.length?pi.added.length+(pi.added.length===1?' panel would be added. ':' panels would be added. '):'')+(nj?nj+(nj===1?' jack would change. ':' jacks would change. '):'')+'Nothing is saved until you choose Save. Nothing in the rack is touched either way.':'Nothing in that file differs from what is recorded here.')+'</p>';
+      if(pi.warn.length)h+='<ul class="finds">'+pi.warn.map(function(w){return '<li>'+esc(w)+'</li>'}).join('')+'</ul>';
+      if(pi.changes.length){h+='<div class="scroll" style="max-height:320px;overflow:auto;margin-top:8px"><table><thead><tr><th>Where</th><th>What</th><th>Now</th><th>Would become</th></tr></thead><tbody>';
+        pi.changes.forEach(function(c){c.diffs.forEach(function(d,i){h+='<tr><td>'+(i?'':esc(c.label))+'</td><td>'+esc(d.name)+'</td><td>'+(d.from?esc(d.from):'<span class="empty">empty</span>')+'</td><td>'+(d.to?esc(d.to):'<span class="empty">empty</span>')+'</td></tr>'})});
+        h+='</tbody></table></div>'}
+      h+='<div class="field" style="margin-top:12px">'+(pi.changes.length?'<button type="button" class="btn primary" data-act="panels-import-save">Save '+(pi.changes.length===1?'this change':'these changes')+'</button>':'')+'<button type="button" class="btn" data-act="panels-import-drop">'+(pi.changes.length?'Discard':'Close')+'</button></div>'}
+    h+='</section>'}
   if(!PANELS.length)h+='<section class="card panel"><h2>No patch panels recorded yet</h2><p class="note">A patch panel is the row of jacks in a rack where the cables from wall plates meet the router. Nothing in the system can see how it is patched, so it is recorded here. Once it is, the app shows where each router port really goes, and which jacks are open.</p></section>';
-  else h+='<div class="field"><label class="check"><input type="checkbox" id="panel-open-only"'+(panelOpenOnly?' checked':'')+'>Only open jacks</label><span class="note">Select a jack to record it.</span>'+info('panels','About patch panels',['Each square is a jack. Solid means patched to a router port, dashed means open, and an amber edge means it is not patched as normal.','For each jack, record the label printed on it, where its fixed cable goes, and the router port it is patched to.','When the panel shows how it is meant to be patched, choose Save as normal. After that, any jack patched differently is marked.','This is a record kept by people. If a cable is moved in the rack, move it here too, or the app will show the old patch.'])+'</div>';
+  else h+='<div class="field"><label class="check"><input type="checkbox" id="panel-open-only"'+(panelOpenOnly?' checked':'')+'>Only open jacks</label><span class="note">Select a jack to record it.</span>'+info('panels','About patch panels',['Each square is a jack. Solid means patched to a router port, dashed means open, and an amber edge means it is not patched as normal.','A round jack is one of the router\'s own ports brought out on the panel. A dotted square is a position with no jack fitted.','For each jack, record the label printed on it, where its fixed cable goes, and the router port it is patched to.','When the panel shows how it is meant to be patched, choose Save as normal. After that, any jack patched differently is marked.','This is a record kept by people. If a cable is moved in the rack, move it here too, or the app will show the old patch.'])+'</div>';
   PANELS.forEach(function(p){var st=panelStats(p),setting=LIVE&&panelSet&&panelSet.id===p.id;
     h+='<section class="card panel"><div class="field"><h2 style="margin:0">'+esc(p.name)+'</h2>'+(p.place?'<span class="note">'+esc(p.place)+'</span>':'')+'<span class="chip">'+p.jacks.length+(p.jacks.length===1?' jack':' jacks')+'</span>'+(st.open?'<span class="chip">'+st.open+' open</span>':'<span class="chip">None open</span>')+(st.clash?'<span class="chip warn">'+st.clash+' to check</span>':'')+(Array.isArray(p.normal)?(st.diff?'<span class="chip warn">'+st.diff+' not as normal</span>':'<span class="chip ok">Patched as normal</span>'):'')+'<span style="flex:1"></span>'+(LIVE?'<button type="button" class="btn" data-act="panel-settings" data-p="'+esc(p.id)+'" aria-expanded="'+(setting?'true':'false')+'">'+(setting?'Close':'Panel settings')+'</button>':'')+'</div>';
     if(setting){var s=panelSet;
       h+='<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><div class="field devline"><label class="devk" for="pm-name">Name</label><input type="text" id="pm-name" data-pm="name" value="'+esc(s.name)+'" maxlength="60" style="max-width:260px"></div>';
       h+='<div class="field devline"><label class="devk" for="pm-place">Where it is</label><input type="text" id="pm-place" data-pm="place" value="'+esc(s.place)+'" maxlength="60" placeholder="Rack room, rack 2" style="max-width:260px"></div>';
       h+='<div class="field devline"><label class="devk" for="pm-count">Number of jacks</label><input type="text" id="pm-count" data-pm="count" value="'+esc(s.count)+'" inputmode="numeric" style="max-width:90px"></div>';
+      h+='<div class="field devline"><label class="devk" for="pm-row">Jacks in a row</label><input type="text" id="pm-row" data-pm="row" value="'+esc(s.row)+'" inputmode="numeric" placeholder="24" style="max-width:90px"><span class="note">For a panel with more than one row. Leave empty for a single row.</span></div>';
+      h+='<div class="field devline"><label class="devk" for="pm-block">Jacks in a block</label><input type="text" id="pm-block" data-pm="block" value="'+esc(s.block)+'" inputmode="numeric" placeholder="4" style="max-width:90px"><span class="note">Leaves a gap after every so many jacks, as on the panel. Leave empty for no gaps.</span></div>';
       h+='<div class="field devline"><span class="devk"></span><button type="button" class="btn primary" data-act="panel-settings-save">Save</button><button type="button" class="btn" data-act="panel-rm" data-p="'+esc(p.id)+'">Remove this panel</button></div></div>'}
     if(LIVE&&!setting){
       if(!Array.isArray(p.normal)){if(p.jacks.some(function(j){return j.patch}))h+='<div class="field" style="margin-top:10px"><span class="note">When this shows how the panel is meant to be patched, save it as normal. After that, any jack patched differently is marked.</span><button type="button" class="btn" data-act="panel-normal-save" data-p="'+esc(p.id)+'">Save as normal</button></div>'}
       else if(st.diff)h+='<div class="field" style="margin-top:10px"><span class="note">'+st.diff+(st.diff===1?' jack is':' jacks are')+' not patched as normal.</span><button type="button" class="btn" data-act="panel-normal-back" data-p="'+esc(p.id)+'">Record as put back</button><button type="button" class="btn" data-act="panel-normal-save" data-p="'+esc(p.id)+'">Make this the new normal</button></div>'}
     /* The panel itself: one square per jack, solid when patched and dashed when open */
     h+='<div class="jacks" role="group" aria-label="Jacks on '+esc(p.name)+'">';
-    p.jacks.forEach(function(j,k){var sel=panelEdit&&panelEdit.p===p.id&&panelEdit.j===k,bad=j.patch&&patchClash(p,k).length;
-      var df=jackDiffers(p,k);h+='<button type="button" class="jack '+(bad?'bad':j.patch?'on':'open')+(df?' diff':'')+(sel?' sel':'')+'" data-act="jack-edit" data-p="'+esc(p.id)+'" data-j="'+k+'" title="'+esc('Jack '+(k+1)+(j.label?' · '+j.label:'')+': '+(j.patch?portText(j.patch):'open')+(df?'. Normally '+(p.normal[k]?portText(p.normal[k]):'open'):''))+'" aria-label="'+esc('Jack '+(k+1)+(j.label?', '+j.label:'')+', '+(j.patch?'patched to '+portText(j.patch):'open')+(df?', not as normal':''))+'">'+(k+1)+'</button>'});
+    var per=p.row>0?p.row:(p.jacks.length||1);
+    p.jacks.forEach(function(j,k){var sel=panelEdit&&panelEdit.p===p.id&&panelEdit.j===k,bad=j.patch&&patchClash(p,k).length,at=k%per,df=jackDiffers(p,k),says=jackSays(j);
+      if(at===0)h+=(k?'</div>':'')+'<div class="jackrow">';
+      h+='<button type="button" class="jack '+(j.none?'none':bad?'bad':jackOpen(j)?'open':'on')+(j.rtr?' rtr':'')+(p.block>0&&at&&at%p.block===0?' gap':'')+(df?' diff':'')+(sel?' sel':'')+'" data-act="jack-edit" data-p="'+esc(p.id)+'" data-j="'+k+'" title="'+esc('Jack '+(k+1)+(j.label?' · '+j.label:'')+': '+says+(df?'. Normally '+(p.normal[k]?portText(p.normal[k]):'open'):''))+'" aria-label="'+esc('Jack '+(k+1)+(j.label?', '+j.label:'')+', '+says+(df?', not as normal':''))+'">'+(k+1)+'</button>'});
+    if(p.jacks.length)h+='</div>';
     h+='</div><div class="scroll"><table><thead><tr><th style="width:60px">Jack</th><th>Label</th><th>Goes to</th><th>Patched to</th><th></th></tr></thead><tbody>';
     var shown=0;
     p.jacks.forEach(function(j,k){var open=LIVE&&panelEdit&&panelEdit.p===p.id&&panelEdit.j===k;
-      if(panelOpenOnly&&j.patch&&!open)return;shown++;
+      if(panelOpenOnly&&!jackOpen(j)&&!open)return;shown++;
       var clash=j.patch?patchClash(p,k):[],dn=jackDiffers(p,k)?' <span class="chip warn">Normally '+esc(p.normal[k]?portText(p.normal[k]):'open')+'</span>':'';
-      h+='<tr'+(open?' class="devsel"':'')+'><td class="num">'+(k+1)+'</td><td>'+esc(j.label)+'</td><td>'+esc(j.to)+'</td><td>'+(j.patch?esc(portText(j.patch))+(clash.length?' <span class="chip warn">Also on '+esc(clash.join(', '))+'</span>':''):'<span class="chip">Open</span>')+dn+'</td><td style="text-align:right">'+(LIVE?'<button type="button" class="btn" data-act="jack-edit" data-p="'+esc(p.id)+'" data-j="'+k+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Edit')+'</button>':'')+'</td></tr>';
+      h+='<tr'+(open?' class="devsel"':'')+'><td class="num">'+(k+1)+'</td><td>'+esc(j.label)+'</td><td>'+esc(j.rtr?portText(j.rtr):j.to)+'</td><td>'+(j.none?'<span class="chip">No jack</span>':j.rtr?(pluggedInto(j)?esc(jackName(pluggedInto(j))+(pluggedInto(j).jack.to?', to '+pluggedInto(j).jack.to:'')):'<span class="chip">Open</span>'):j.patch?esc(portText(j.patch)+viaText(j))+(clash.length?' <span class="chip warn">Also on '+esc(clash.join(', '))+'</span>':''):'<span class="chip">Open</span>')+dn+'</td><td style="text-align:right">'+(LIVE?'<button type="button" class="btn" data-act="jack-edit" data-p="'+esc(p.id)+'" data-j="'+k+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Edit')+'</button>':'')+'</td></tr>';
       if(open){var d=panelEdit.draft,used={};PANELS.forEach(function(q){q.jacks.forEach(function(x,n){if(x.patch&&!(q===p&&n===k))used[x.patch.dir+':'+x.patch.port]=(q!==p?q.name+' ':'')+'jack '+(n+1)})});
         var opts=function(dir,labels){return labels.map(function(l,n){var v=dir+':'+n;return '<option value="'+v+'"'+(d.patch===v?' selected':'')+'>'+(n+1)+' · '+esc(l)+(used[v]?' (on '+esc(used[v])+')':'')+'</option>'}).join('')};
-        h+='<tr class="devedit"><td colspan="5"><div class="field devline"><label class="devk" for="pj-label">Label on the jack</label><input type="text" id="pj-label" data-pj="label" value="'+esc(d.label)+'" maxlength="40" placeholder="MON1" style="max-width:200px"><span class="note">What is printed on the panel.</span></div>';
+        var kopts=function(dir,labels){return labels.map(function(l,n){var v=dir+':'+n;return '<option value="'+v+'"'+(d.kind===v?' selected':'')+'>'+(n+1)+' · '+esc(l)+'</option>'}).join('')};
+        h+='<tr class="devedit"><td colspan="5"><div class="field devline"><label class="devk" for="pj-kind">This position is</label><select id="pj-kind" data-pj="kind"><option value="">A line to somewhere in the building</option><option value="none"'+(d.kind==='none'?' selected':'')+'>Empty, no jack fitted</option><optgroup label="The router\'s own jack, for output">'+kopts('out',RT.outL)+'</optgroup><optgroup label="The router\'s own jack, for input">'+kopts('in',RT.inL)+'</optgroup></select></div>';
+        if(d.kind!=='none')h+='<div class="field devline"><label class="devk" for="pj-label">Label on the jack</label><input type="text" id="pj-label" data-pj="label" value="'+esc(d.label)+'" maxlength="40" placeholder="MON1" style="max-width:200px"><span class="note">What is printed on the panel.</span></div>';
+        if(!d.kind){
         h+='<div class="field devline"><label class="devk" for="pj-to">Goes to</label><input type="text" id="pj-to" data-pj="to" value="'+esc(d.to)+'" maxlength="80" placeholder="Wall plate behind the lobby TV" style="max-width:340px"><span class="note">Where its fixed cable ends.</span></div>';
-        h+='<div class="field devline"><label class="devk" for="pj-patch">Patched to</label><select id="pj-patch" data-pj="patch"><option value="">Open, nothing plugged in</option><optgroup label="Router outputs">'+opts('out',RT.outL)+'</optgroup><optgroup label="Router inputs">'+opts('in',RT.inL)+'</optgroup></select></div>';
+        h+='<div class="field devline"><label class="devk" for="pj-patch">Patched to</label><select id="pj-patch" data-pj="patch"><option value="">Open, nothing plugged in</option><optgroup label="Router outputs">'+opts('out',RT.outL)+'</optgroup><optgroup label="Router inputs">'+opts('in',RT.inL)+'</optgroup></select></div>';}
+        else if(d.kind!=='none')h+='<p class="note" style="margin:6px 0">This jack is the router port itself. To show what is plugged into it, record the patch on the jack at the other end of the cable.</p>';
         h+='<div class="field devline"><span class="devk"></span><button type="button" class="btn primary" data-act="jack-save">Save</button><button type="button" class="btn" data-act="jack-cancel">Cancel</button></div></td></tr>'}});
     if(!shown)h+='<tr><td colspan="5">No jack on this panel is open.</td></tr>';
     h+='</tbody></table></div></section>'});
+  if(PANELS.length||LIVE)h+='<div class="field">'+(PANELS.length?'<button type="button" class="btn" data-act="panels-export" title="Every jack of every panel, as a file that opens in Excel or Google Sheets">Export CSV</button>':'')+(LIVE?'<label class="btn" for="panels-file" style="cursor:pointer" title="Bring panels in from a spreadsheet file. You see every change before it is saved.">Import CSV</label><input type="file" id="panels-file" accept=".csv,text/csv,text/plain" style="position:absolute;width:1px;height:1px;opacity:0">':'')+info('panels-file','About the panels file',['Export CSV saves every jack of every panel as a spreadsheet file, one row per jack. It is a way to move the record to another computer, or to fill in a large panel in a spreadsheet.','Import CSV reads such a file back. A panel is matched by its name, and a panel that is not here yet is added. Jacks that are not in the file are left alone. You see every change before anything is saved.','Write a router port as "Router out 12" or "Router in 5". Under "This position is", write Line, No jack, or the router port a jack belongs to.','The saved normal is not in the file. After importing on another computer, choose Save as normal there.'])+'</div>';
   if(LIVE){h+='<section class="card panel"><h2>Add a patch panel</h2><div class="field"><input type="text" id="pn-name" data-pn="name" value="'+esc(panelNew.name)+'" placeholder="Video patch A" aria-label="Name of the panel" maxlength="60" style="max-width:200px"><input type="text" id="pn-place" data-pn="place" value="'+esc(panelNew.place)+'" placeholder="Where it is" aria-label="Where the panel is" maxlength="60" style="max-width:200px"><label class="lbl" for="pn-count">Jacks<input type="text" id="pn-count" data-pn="count" value="'+esc(panelNew.count)+'" inputmode="numeric" style="max-width:70px"></label><button type="button" class="btn primary" data-act="panel-add">Add panel</button></div></section>';
     if(PANELS.length)h+='<p class="note">This is a record kept by people. If a cable is moved in the rack, move it here too, or the app will show the old patch.</p>'}
   else h+='<p class="note">Recording patches needs the live server.</p>';
@@ -960,7 +1037,7 @@ function plateSheetRows(){
   var plates=[],jacks=[];
   ['in','out'].forEach(function(dir){portRows('rtr',dir).forEach(function(r){if(r.plate)plates.push({mark:r.plate,where:r.room,what:r.connected||portDesc(r.n,r.l),port:(dir==='in'?'Router in ':'Router out ')+r.no,own:r.plate!==plateRaw(dir,r.n)})})});
   plates.sort(function(a,b){return (a.where===''?1:0)-(b.where===''?1:0)||natCmp(a.where,b.where)||natCmp(a.mark,b.mark)});
-  PANELS.forEach(function(p){p.jacks.forEach(function(j,k){if(j.label||j.to)jacks.push({panel:p.name+(p.place?', '+p.place:''),jack:k+1,label:j.label,to:j.to,patch:j.patch?portText(j.patch):'Open'})})});
+  PANELS.forEach(function(p){p.jacks.forEach(function(j,k){if(!j.none&&(j.label||j.to||j.rtr)){var pl=pluggedInto(j);jacks.push({panel:p.name+(p.place?', '+p.place:''),jack:k+1,label:j.label,to:j.rtr?portText(j.rtr):j.to,patch:j.rtr?(pl?jackName(pl):'Open'):j.patch?portText(j.patch):'Open'})}})});
   return {plates:plates,jacks:jacks}}
 function renderPlateSheet(){
   var s=plateSheetRows(),h='<div class="field noprint"><button type="button" class="btn" data-act="plates-sheet-close">Back to Ports</button><div class="seg" role="group" aria-label="What to print"><button type="button" data-act="sheet-list" class="'+(plateSheetMode==='list'?'on':'')+'" aria-pressed="'+(plateSheetMode==='list')+'">Checklist</button><button type="button" data-act="sheet-labels" class="'+(plateSheetMode==='labels'?'on':'')+'" aria-pressed="'+(plateSheetMode==='labels')+'">Labels to cut out</button></div>'+(plateSheetMode==='labels'?'<select id="sheet-size" aria-label="Label size">'+LABEL_SIZES.map(function(z){return '<option value="'+z[0]+'"'+(z[0]===plateSheetSize?' selected':'')+'>'+z[1]+'</option>'}).join('')+'</select>':'')+'<button type="button" class="btn primary" data-act="plates-sheet-print">Print</button><button type="button" class="btn" data-act="plates-sheet-csv" title="One row per label, as a file that label-maker software can open">File for a label maker</button><label class="check"><input type="checkbox" id="sheet-own"'+(plateSheetOwn?' checked':'')+'>Only plates with their own marking</label>'+info('sheet','About making the labels',['<b>Checklist</b> is a list to print and carry: what each label says and where it goes, with a box to tick.','<b>Labels to cut out</b> prints the labels themselves at the size you choose, to cut apart. Use sticker paper, or plain paper behind a clear cover. Print at 100% scale, not "fit to page", or the size will be off.','<b>File for a label maker</b> saves one row per label. Label-maker software, such as Panduit Easy-Mark Plus, Brother P-touch Editor or Brady Workstation, can open the file and print a label for each row, so nothing is typed twice.'],true)+'</div>';
@@ -1591,28 +1668,35 @@ document.addEventListener('click',function(e){
         pb[k+'On']=portsText(set)});
       if(bad){portErr=bad;render();return}
       plateOpen=false;plateDraft=null;portsPost({plates:pb},'Saved for everyone.');render()}
+    else if(a==='panels-export'){saveFile(panelsCsv(),'venue-router-panels.csv')}
+    else if(a==='panels-import-drop'){panelImport=null;render()}
+    else if(a==='panels-import-save'){if(panelImport&&panelImport.next&&LIVE){PANELS=panelImport.next;panelImport=null;panelEdit=null;panelSet=null;savePanels('Imported and saved for everyone.');render()}}
     else if(a==='panel-add'){var pnn=panelNew.name.trim(),pnc=parseInt(panelNew.count,10);
       if(!pnn){panelErr='Give the panel a name, such as what is written on it.';render();return}
       if(!(pnc>=1&&pnc<=200)){panelErr='Enter how many jacks it has, from 1 to 200.';render();return}
       var pid='panel-'+Date.now().toString(36),pjs=[];for(var pi2=0;pi2<pnc;pi2++)pjs.push({label:'',to:'',patch:null});
       PANELS.push({id:pid,name:pnn,place:panelNew.place.trim(),jacks:pjs});panelNew={name:'',place:'',count:'24'};panelErr='';savePanels('Panel added.');render()}
-    else if(a==='panel-settings'){var psp=PANELS.filter(function(x){return x.id===b.dataset.p})[0];panelSet=panelSet&&panelSet.id===b.dataset.p?null:{id:psp.id,name:psp.name,place:psp.place,count:String(psp.jacks.length)};panelErr='';render()}
+    else if(a==='panel-settings'){var psp=PANELS.filter(function(x){return x.id===b.dataset.p})[0];panelSet=panelSet&&panelSet.id===b.dataset.p?null:{id:psp.id,name:psp.name,place:psp.place,count:String(psp.jacks.length),row:psp.row?String(psp.row):'',block:psp.block?String(psp.block):''};panelErr='';render()}
     else if(a==='panel-normal-save'){var pns=PANELS.filter(function(x){return x.id===b.dataset.p})[0];if(pns){var keep=function(){pns.normal=pns.jacks.map(function(j){return j.patch?{dir:j.patch.dir,port:j.patch.port}:null});savePanels('Saved as normal.')};
         if(Array.isArray(pns.normal)){pending={raw:true,yes:'Replace normal',text:'Replace the saved normal for "'+pns.name+'" with how it is patched now?',fn:keep};renderBar()}else{keep();render()}}}
     else if(a==='panel-normal-back'){var pnb=PANELS.filter(function(x){return x.id===b.dataset.p})[0];if(pnb&&Array.isArray(pnb.normal)){var nb=panelStats(pnb).diff;pending={raw:true,yes:'Record as put back',text:'Record '+nb+(nb===1?' jack':' jacks')+' on "'+pnb.name+'" as patched back to normal? Do this once the cables in the rack have been moved back. The app cannot move them.',fn:function(){pnb.jacks.forEach(function(j,k){var n=pnb.normal[k];j.patch=n?{dir:n.dir,port:n.port}:null});panelEdit=null;savePanels('Recorded as back to normal.')}};renderBar()}}
     else if(a==='panel-settings-save'){var pss=PANELS.filter(function(x){return panelSet&&x.id===panelSet.id})[0];if(!pss)return;var psn=panelSet.name.trim(),psc=parseInt(panelSet.count,10),lastUsed=0;
-      pss.jacks.forEach(function(j,k){if(j.label||j.to||j.patch)lastUsed=k+1});
+      pss.jacks.forEach(function(j,k){if(j.label||j.to||j.patch||j.rtr||j.none)lastUsed=k+1});
       if(!psn){panelErr='A panel needs a name.';render();return}
       if(!(psc>=1&&psc<=200)){panelErr='Enter how many jacks it has, from 1 to 200.';render();return}
       if(psc<lastUsed){panelErr='Jack '+lastUsed+' has something recorded on it. Clear it first, or keep at least '+lastUsed+' jacks.';render();return}
+      var lay=function(v){v=String(v||'').trim();return v===''?0:/^\d+$/.test(v)&&+v>=1&&+v<=200?+v:-1},psr=lay(panelSet.row),psb=lay(panelSet.block);
+      if(psr<0||psb<0){panelErr='For jacks in a row and jacks in a block, enter a number from 1 to 200, or leave it empty.';render();return}
+      if(psr)pss.row=psr;else delete pss.row;if(psb)pss.block=psb;else delete pss.block;
       pss.name=psn;pss.place=panelSet.place.trim();while(pss.jacks.length<psc)pss.jacks.push({label:'',to:'',patch:null});pss.jacks.length=psc;if(Array.isArray(pss.normal)){while(pss.normal.length<psc)pss.normal.push(null);pss.normal.length=psc}panelSet=null;panelErr='';savePanels('Saved for everyone.');render()}
     else if(a==='panel-rm'){var prm=PANELS.filter(function(x){return x.id===b.dataset.p})[0];if(prm){pending={raw:true,yes:'Remove panel',text:'Remove "'+prm.name+'" and everything recorded on its '+prm.jacks.length+' jacks? Nothing in the rack is touched.',fn:function(){PANELS=PANELS.filter(function(x){return x!==prm});panelSet=null;panelEdit=null;savePanels('Panel removed.')}};renderBar()}}
     else if(a==='jack-edit'){var jp=PANELS.filter(function(x){return x.id===b.dataset.p})[0],jk=+b.dataset.j;if(!jp||!LIVE)return;
-      if(panelEdit&&panelEdit.p===jp.id&&panelEdit.j===jk)panelEdit=null;else{var jj=jp.jacks[jk];panelEdit={p:jp.id,j:jk,draft:{label:jj.label,to:jj.to,patch:jj.patch?jj.patch.dir+':'+jj.patch.port:''}}}
+      if(panelEdit&&panelEdit.p===jp.id&&panelEdit.j===jk)panelEdit=null;else{var jj=jp.jacks[jk];panelEdit={p:jp.id,j:jk,draft:{label:jj.label,to:jj.to,patch:jj.patch?jj.patch.dir+':'+jj.patch.port:'',kind:jj.none?'none':jj.rtr?jj.rtr.dir+':'+jj.rtr.port:''}}}
       render();if(panelEdit&&$('pj-label')){var jr=$('pj-label').getBoundingClientRect();if(jr.top<0||jr.top>window.innerHeight-160)$('pj-label').scrollIntoView({block:'center'})}}
     else if(a==='jack-cancel'){panelEdit=null;render()}
     else if(a==='jack-save'){var sp=PANELS.filter(function(x){return panelEdit&&x.id===panelEdit.p})[0];if(!sp)return;var sd=panelEdit.draft,sm=/^(in|out):(\d+)$/.exec(sd.patch||'');
-      sp.jacks[panelEdit.j]={label:(sd.label||'').trim(),to:(sd.to||'').trim(),patch:sm?{dir:sm[1],port:+sm[2]}:null};panelEdit=null;savePanels('Saved for everyone.');render()}
+      var skm=/^(in|out):(\d+)$/.exec(sd.kind||'');
+      sp.jacks[panelEdit.j]=sd.kind==='none'?{label:'',to:'',patch:null,none:true}:skm?{label:(sd.label||'').trim(),to:'',patch:null,rtr:{dir:skm[1],port:+skm[2]}}:{label:(sd.label||'').trim(),to:(sd.to||'').trim(),patch:sm?{dir:sm[1],port:+sm[2]}:null};panelEdit=null;savePanels('Saved for everyone.');render()}
     else if(a==='port-cancel'){portOpen=null;portDraft=null;render()}
     else if(a==='port-save'){if(portOpen&&portDraft){var pmk=(portDraft.mark||'').trim(),ps={dev:portOpen.dev,dir:portOpen.dir,port:portOpen.n,room:portDraft.room,connected:portDraft.connected,status:portDraft.status,notes:portDraft.notes,want:portDraft.want,plate:portOpen.dev==='rtr'&&portDraft.plate&&pmk&&pmk!==plateRaw(portOpen.dir,portOpen.n)?pmk:''};var pbody={set:[ps]};if(ps.dev==='rtr'&&PORTS.plates[ps.dir]&&!!portDraft.plate!==!!plateName(ps.dir,ps.port)){var pset={},pcur=platePorts(ps.dir);Object.keys(pcur).forEach(function(k){pset[k]=1});if(portDraft.plate)pset[ps.port]=1;else delete pset[ps.port];pbody.plates={};pbody.plates[ps.dir+'On']=portsText(pset)||'none'}
       portOpen=null;portDraft=null;portsPost(pbody,'Saved for everyone.');render()}}
@@ -1702,12 +1786,15 @@ document.addEventListener('change',function(e){var t=e.target;
     floorErr='';
     if(LIVE)fetch('floor-image',{method:'POST',headers:{'Content-Type':f.type},body:f}).then(function(r){if(!r.ok)throw 0;say('Plan image saved.')}).catch(function(){say('The image could not be saved. Try again.','bad')});
     else{localImg=URL.createObjectURL(f);render()}}
+  else if(t.id==='panels-file'){var nf=t.files&&t.files[0];if(!nf)return;
+    if(nf.size>2*1024*1024){panelImport={name:nf.name,error:'That file is over 2 MB, which is far more than a list of patch panels. Check it is the right file.'};render();return}
+    var nrd=new FileReader();nrd.onload=function(){panelImport=readPanelsCsv(String(nrd.result));panelImport.name=nf.name;render();window.scrollTo(0,0)};nrd.onerror=function(){panelImport={name:nf.name,error:'That file could not be read.'};render()};nrd.readAsText(nf)}
   else if(t.id==='ports-file'){var pf=t.files&&t.files[0];if(!pf)return;
     if(pf.size>2*1024*1024){portImport={name:pf.name,error:'That file is over 2 MB, which is far more than a port list. Check it is the right file.'};render();return}
     var rd=new FileReader();rd.onload=function(){portImport=readPortsCsv(String(rd.result),pf.name);if(!portImport.name)portImport.name=pf.name;render();window.scrollTo(0,0)};rd.onerror=function(){portImport={name:pf.name,error:'That file could not be read.'};render()};rd.readAsText(pf)}
   else if(t.dataset.rn){if(t.checked)delete renameSkip[t.dataset.rn];else renameSkip[t.dataset.rn]=true;render()}
   else if(t.id==='panel-open-only'){panelOpenOnly=t.checked;render()}
-  else if(t.dataset.pj){if(panelEdit)panelEdit.draft[t.dataset.pj]=t.value}
+  else if(t.dataset.pj){if(panelEdit)panelEdit.draft[t.dataset.pj]=t.value;if(t.dataset.pj==='kind')render()}
   else if(t.id==='port-dev'){portDev=t.value;portOpen=null;portDraft=null;renameOpen=false;renameSkip={};renameFail=null;render()}
   else if(t.id==='port-only'){portOnly=t.checked;render()}
   else if(t.id==='sheet-own'){plateSheetOwn=t.checked;render()}
@@ -1767,6 +1854,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

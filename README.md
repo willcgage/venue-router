@@ -533,15 +533,20 @@ A patch panel is the row of jacks in a rack where the cables from wall plates me
 To record one:
 
 1. Under **Add a patch panel**, enter its name, where it is, and how many jacks it has.
-2. Select a jack, either its square on the panel or its row, and fill in three things:
+2. Select a jack, either its square on the panel or its row, and fill it in:
 
 | Field | What it holds |
 |---|---|
+| This position is | Usually "A line to somewhere in the building". The other choices are below |
 | Label on the jack | What is printed on the panel, such as `MON1` |
 | Goes to | Where the jack's fixed cable ends, such as "Wall plate behind the lobby TV" |
 | Patched to | The router input or output it is patched to, or "Open, nothing plugged in" |
 
-The panel is drawn as a row of squares, solid for a patched jack and dashed for an open one, and the heading counts the open jacks. "Only open jacks" keeps just those rows. Two jacks recorded on the same router port cannot both be right, so both are marked to check.
+**Panels that have the router's ports on them.** On some panels the router's own inputs and outputs come out as jacks too, and a patch cable runs from one jack to another. For such a jack, set "This position is" to the router port it belongs to, and enter only its label. Then record the patch on the jack at the other end of the cable, the line, as usual. The line's row shows the router port and the jack the cable comes from, such as "Router out 12, through OUT-12", and the router jack's row shows which line is plugged into it. A router jack with nothing plugged in counts as open.
+
+**A position with no jack.** Where a panel has a blank position, set "This position is" to "Empty, no jack fitted". It is not counted as open.
+
+The panel is drawn as squares, solid for a patched jack and dashed for an open one, and the heading counts the open jacks. A router port's own jack is round, and a position with no jack is dotted. "Only open jacks" keeps just those rows. Two jacks recorded on the same router port cannot both be right, so both are marked to check.
 
 What recording a patch does elsewhere:
 
@@ -565,7 +570,22 @@ From then on, any jack patched differently is marked, whether it was moved, unpl
 
 When a panel is not as normal there are two choices. **Record as put back** sets the record back to normal, for when the cables in the rack have been moved back. **Make this the new normal** keeps today's patching as the normal from now on. Neither moves a cable; the app only keeps the record.
 
-**Panel settings** renames a panel, changes its place or its number of jacks, or removes it. A panel cannot be made smaller than its last jack with something recorded on it.
+**Panel settings** renames a panel, changes its place or its number of jacks, or removes it. It also sets how the panel is drawn: "Jacks in a row" for a panel with more than one row, and "Jacks in a block" to leave a gap after every so many jacks, so the squares sit as the jacks do in the rack. A panel of two rows of 24 in blocks of four is 48 jacks, 24 in a row, 4 in a block. A panel cannot be made smaller than its last jack with something recorded on it.
+
+#### Moving panels between computers, or filling one in from a spreadsheet
+
+**Export CSV** on the Patch panels page saves `venue-router-panels.csv`: every jack of every panel, one row per jack. **Import CSV** reads such a file back and shows every change before anything is saved.
+
+| Column | What it holds |
+|---|---|
+| Panel | The panel's name. A panel is matched by name; one that is not there yet is added |
+| Where, Jacks in a row, Jacks in a block | The panel's settings. An empty cell leaves the setting alone |
+| Jack | The jack's number, counting from 1 along each row in turn |
+| Label, Goes to | As on the page |
+| This position is | `Line`, `No jack`, or the router port a router jack belongs to, such as `Router out 12` |
+| Patched to | A router port, such as `Router out 12` or `Router in 5`, or `Open`. An empty cell also means open |
+
+Only Panel and Jack are required. A column left out of the file is left alone, and so are jacks and panels the file does not mention. A cell that cannot be read is reported and that jack keeps what it had. The saved normal is not in the file: after importing on another computer, choose **Save as normal** there.
 
 This is a record kept by people. If a cable is moved in the rack and not here, the app shows the old patch. It is saved in `panels.json`, and an offline snapshot carries it.
 

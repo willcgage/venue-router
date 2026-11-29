@@ -373,3 +373,80 @@ test('a snapshot that only knows where recorders and converters are still puts t
   const keys = JSON.stringify(plain(loadPage(snap).sysModel()));
   assert.ok(keys.includes('sys:rec-1') && keys.includes('sys:conv-1'));
 });
+
+test('a router port brought out as its own jack is not a second patch, and a panel is drawn in rows', () => {
+  const panels = [{ id: 'a', name: 'Rack patch', place: 'Rack room', row: 3, block: 2, jacks: [
+    { label: 'LINE-1', to: 'Lobby', patch: { dir: 'out', port: 6 } },     // patched to router out 7
+    { label: 'LINE-2', to: 'Foyer', patch: null },
+    { label: '', to: '', patch: null, none: true },                       // no jack fitted
+    { label: 'OUT-7', to: '', patch: null, rtr: { dir: 'out', port: 6 } },   // router out 7's own jack
+    { label: 'OUT-8', to: '', patch: null, rtr: { dir: 'out', port: 7 } },   // router out 8's own jack, nothing plugged in
+  ] }];
+  const p = loadPage({ ...fixture.snapshot(), panels });
+  const panel = p.patchOf('out', 6).panel;
+
+  assert.equal(p.patchOf('out', 6).jack.label, 'LINE-1', 'the patch belongs to the line, not to the router jack');
+  assert.equal(p.rtrJack('out', 6).jack.label, 'OUT-7');
+  assert.equal(p.rtrJack('in', 6), null);
+  // Open: the unpatched line and the router jack with nothing in it. Not the empty position, and no clash.
+  assert.deepEqual(plain(panel.jacks.map(j => p.jackOpen(j))), [false, true, false, false, true]);
+  assert.deepEqual(plain(p.panelStats(panel)), { open: 2, clash: 0, diff: 0 });
+  assert.match(p.jackSays(panel.jacks[0]), /^patched to Router out 7 .*, through OUT-7$/);
+  assert.match(p.jackSays(panel.jacks[3]), /^the jack for Router out 7 .*, patched to LINE-1$/);
+  assert.match(p.jackSays(panel.jacks[4]), /nothing plugged in$/);
+  assert.equal(p.jackSays(panel.jacks[2]), 'no jack fitted');
+  // A signal path names the router jack the patch cable comes from
+  assert.deepEqual(plain(p.panelBox(p.patchOf('out', 6)).lines), ['Jack 1 · LINE-1', 'To Lobby', 'Patch cable from OUT-7']);
+});
+
+test('patch panels go out to a spreadsheet file and come back, showing every change first', () => {
+  const panels = [{ id: 'a', name: 'Rack patch', place: 'Rack room', row: 3, block: 2, jacks: [
+    { label: 'LINE-1', to: 'Lobby', patch: { dir: 'out', port: 6 } },
+    { label: 'LINE-2', to: 'Foyer', patch: null },
+    { label: '', to: '', patch: null, none: true },
+    { label: 'OUT-7', to: '', patch: null, rtr: { dir: 'out', port: 6 } },
+  ], normal: [{ dir: 'out', port: 6 }, null, null, null] }];
+  const p = loadPage({ ...fixture.snapshot(), panels });
+  const csv = p.panelsCsv();
+  const rows = plain(p.parseCsv(csv));
+  assert.deepEqual(rows[0], ['Panel', 'Where', 'Jacks in a row', 'Jacks in a block', 'Jack', 'Label', 'This position is', 'Goes to', 'Patched to']);
+  assert.deepEqual(rows.slice(1), [
+    ['Rack patch', 'Rack room', '3', '2', '1', 'LINE-1', 'Line', 'Lobby', 'Router out 7'],
+    ['Rack patch', 'Rack room', '3', '2', '2', 'LINE-2', 'Line', 'Foyer', 'Open'],
+    ['Rack patch', 'Rack room', '3', '2', '3', '', 'No jack', '', ''],
+    ['Rack patch', 'Rack room', '3', '2', '4', 'OUT-7', 'Router out 7', '', ''],
+  ]);
+
+  // The same file back in changes nothing
+  assert.deepEqual(plain(p.readPanelsCsv(csv).changes), []);
+
+  // On a computer with no panels, the file makes the whole panel. The saved normal does not travel.
+  const fresh = loadPage(fixture.snapshot());
+  const made = plain(fresh.readPanelsCsv(csv));
+  assert.deepEqual(made.added, ['Rack patch']);
+  assert.deepEqual(made.changes, [{ label: 'Rack patch', diffs: [{ name: 'New panel', from: '', to: '4 jacks, Rack room' }] }]);
+  const want = JSON.parse(JSON.stringify(panels[0]));
+  delete want.normal;
+  assert.deepEqual({ ...made.next[0], id: 'a' }, want);
+
+  // An edited file: one patch moved, one unreadable, a jack past the end, a row with no jack number
+  const edited = plain(p.readPanelsCsv('Panel,Jack,Label,Patched to\r\nrack patch,1,LINE-1,Open\r\nRack patch,2,LINE-2,out 8\r\nRack patch,4,OUT-7,the big one\r\nRack patch,6,LINE-6,\r\nRack patch,,x,\r\n'));
+  assert.deepEqual(edited.changes, [
+    { label: 'Rack patch · jack 1', diffs: [{ name: 'Patched to', from: 'Router out 7', to: 'Open' }] },
+    { label: 'Rack patch · jack 2', diffs: [{ name: 'Patched to', from: 'Open', to: 'Router out 8' }] },
+    { label: 'Rack patch · jack 6', diffs: [{ name: 'Label', from: '', to: 'LINE-6' }] },
+  ]);
+  assert.equal(edited.warn.length, 2);
+  assert.match(edited.warn[0], /jack 4: "the big one" is not a router port/);
+  assert.match(edited.warn[1], /1 row has no panel name or no jack number/);
+  const next = edited.next[0];
+  assert.equal(next.jacks.length, 6);
+  assert.deepEqual(next.jacks[3], panels[0].jacks[3], 'a column the file lacks, and a cell that cannot be read, leave the jack as it was');
+  assert.equal(next.jacks[2].none, true);
+  assert.deepEqual(next.normal, [{ dir: 'out', port: 6 }, null, null, null, null, null], 'the saved normal is kept and grows with the panel');
+  assert.equal(next.row, 3);
+
+  assert.match(p.readPanelsCsv('Name,Jack\r\nA,1\r\n').error, /needs a "Panel" column/);
+  // Two lines on one router port are pointed out before saving
+  assert.ok(plain(p.readPanelsCsv('Panel,Jack,Patched to\r\nRack patch,2,Router out 7\r\n')).warn.some(w => /Router out 7 is on both Rack patch jack 1 and Rack patch jack 2/.test(w)));
+});

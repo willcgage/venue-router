@@ -558,8 +558,17 @@ function cleanPanels(raw) {
     while (seen.has(id)) id += '-2';
     seen.add(id);
     const patch = pt => (pt && (pt.dir === 'in' || pt.dir === 'out') && Number.isInteger(pt.port) && pt.port >= 0 && pt.port < 1000 ? { dir: pt.dir, port: pt.port } : null);
-    const jacks = (p && Array.isArray(p.jacks) ? p.jacks : []).slice(0, 200).map(j => ({ label: text(j && j.label, 40), to: text(j && j.to, 80), patch: patch(j && j.patch) }));
+    // A position is a line to somewhere in the building (the usual case), a router port's own jack (rtr), or has no jack
+    // fitted (none). Only a line carries a patch.
+    const jacks = (p && Array.isArray(p.jacks) ? p.jacks : []).slice(0, 200).map(j => {
+      const jack = { label: text(j && j.label, 40), to: text(j && j.to, 80), patch: patch(j && j.patch) }, own = patch(j && j.rtr);
+      if (own) { jack.rtr = own; jack.to = ''; jack.patch = null; }
+      else if (j && j.none === true) { jack.none = true; jack.label = ''; jack.to = ''; jack.patch = null; }
+      return jack;
+    });
     const out = { id, name: text(p && p.name, 60) || 'Patch panel', place: text(p && p.place, 60), jacks };
+    // How the panel is laid out in the rack: jacks in a row, and jacks in a block. Left out when not set.
+    for (const k of ['row', 'block']) if (p && Number.isInteger(p[k]) && p[k] >= 1 && p[k] <= 200) out[k] = p[k];
     // normal is how the panel is meant to be patched, one entry per jack. It is only there once someone has saved it.
     if (p && Array.isArray(p.normal)) out.normal = jacks.map((_, k) => patch(p.normal[k]));
     return out;
