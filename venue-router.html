@@ -301,8 +301,10 @@ var DECKS=[],CONVS=[],MONS=[],NDIS=[],MWSIGN=false;
    decoder the source it is showing. A decoder's source is matched to an encoder by that NDI name, and an encoder is
    tied to the router by the output recorded as feeding it, so a picture can be followed across the network. */
 function ndiKind(n){return n.kind==='decoder'?'NDI decoder':n.kind==='encoder'?'NDI encoder':'NDI converter'}
-function ndiName(n){return n.name||n.ndiName||(ndiKind(n)+(n.place?' in '+n.place:''))}
-function ndiFrom(n){if(n.kind!=='decoder'||!n.source)return null;var s=n.source.toLowerCase();return NDIS.filter(function(e){return e.kind==='encoder'&&e.ndiName&&s.indexOf(e.ndiName.toLowerCase())>=0}).sort(function(a,b){return b.ndiName.length-a.ndiName.length})[0]||null}
+/* The name you gave it, else the name the unit was given, else an encoder's NDI name. A decoder's NDI name is the
+   source it is showing, so it is no name for the decoder. */
+function ndiName(n){return n.name||n.unit||(n.kind==='encoder'&&n.ndiName)||(ndiKind(n)+(n.place?' in '+n.place:''))}
+function ndiFrom(n){if(n.kind!=='decoder'||!n.source)return null;if(n.from!==undefined)return NDIS.filter(function(e){return e.id===n.from})[0]||null;var s=n.source.toLowerCase();return NDIS.filter(function(e){return e.kind==='encoder'&&e.ndiName&&s.indexOf(e.ndiName.toLowerCase())>=0}).sort(function(a,b){return b.ndiName.length-a.ndiName.length})[0]||null}
 /* What is known about a unit's connections, as lines of plain words */
 function ndiLines(n){
   if(n.signIn==='failed')return ['It refused the sign-in, so only its status is known'];
@@ -315,7 +317,7 @@ function ndiLines(n){
   if(!n.source)return ['No source selected'];
   var e=ndiFrom(n),out=['Showing "'+n.source+'"'];
   if(e){out.push('That is '+ndiName(e)+(e.feed!=null&&RT.outL[e.feed]!==undefined?', fed by router out '+(e.feed+1):', whose router output is not set'));if(e.feed!=null&&RT.outL[e.feed]!==undefined)out.push('Picture: '+describe(e.feed).title)}
-  else out.push(n.sourceNdi===false?'A preset stream, not an NDI source':'Not one of the encoders listed here');
+  else out.push(n.sourceNdi===false?'A preset saved on the unit'+(n.presetUrl?', pointing at '+n.presetUrl:'')+'. Not matched to an encoder listed here':'Not one of the encoders listed here');
   return out}
 function ndiPicture(n){var s=n.signal;return s?s.h+s.scan+(Math.round(s.rate*100)/100):''}
 function liveStream(r){var s=r.live&&r.live.stream;if(!s)return null;var e=s.error?' (the switcher reports a problem)':'';
@@ -1600,7 +1602,7 @@ function devRows(){
   MONS.forEach(function(m){var mf=m.feeds||[];
     rows.push({id:m.id,role:'Monitor',name:m.name||'',place:m.place,model:m.model||'SmartView',size:(m.input?'on '+m.input:'input not reported')+(m.brightness!=null?', brightness '+m.brightness:'')+(m.border?', '+m.border.toLowerCase()+' border':''),ip:m.ip,up:LIVE?m.up!==false:null,mon:m,unset:!mf.length,
       conn:mf.length?'Router out '+ranges(mf):'Feed not set'})});
-  NDIS.forEach(function(n){rows.push({id:n.id,role:ndiKind(n),name:n.name||n.ndiName||'',place:n.place,model:n.model||'Magewell Pro Convert',size:n.signal?'picture '+ndiPicture(n):'picture not reported',ip:n.ip,up:LIVE?n.up!==false:null,ndi:n,conn:n.signIn==='ok'?ndiLines(n)[0]:n.signIn==='failed'?'Sign-in refused':'Status only, not traced'})});
+  NDIS.forEach(function(n){rows.push({id:n.id,role:ndiKind(n),name:n.name||n.unit||(n.kind==='encoder'?n.ndiName:'')||'',place:n.place,model:n.model||'Magewell Pro Convert',size:n.signal?'picture '+ndiPicture(n):'picture not reported',ip:n.ip,up:LIVE?n.up!==false:null,ndi:n,conn:n.signIn==='ok'?ndiLines(n)[0]:n.signIn==='failed'?'Sign-in refused':'Status only, not traced'})});
   rows.forEach(function(r){
     r.state=r.up===null?{cls:'',text:'Snapshot'}:!r.up?{cls:'warn',text:'Not answering'}:r.deck?{cls:deckState(r.deck).cls,text:deckLine(r.deck)}:r.conv?{cls:convState(r.conv).cls,text:convState(r.conv).text}:r.ndi?{cls:'ok',text:r.ndi.signal?'Picture '+ndiPicture(r.ndi):'Answering'}:{cls:'ok',text:'Connected'};
     r.sug=r.core||r.ndi?null:suggest(r)});
@@ -1610,7 +1612,7 @@ function devEditHtml(r){
   var pick=function(id,labels,skip,help){return '<select id="'+id+'" aria-label="'+esc(help)+'">'+labels.map(function(l,i){return skip.indexOf(i)<0?'<option value="'+i+'">'+(i+1)+' · '+esc(clean(l))+'</option>':''}).join('')+'</select>'};
   var tags=function(a,labels,attrs,what){return a.length?a.map(function(i){return '<span class="chip tagx">'+(i+1)+' · '+esc(clean(labels[i]||''))+'<button type="button" class="xbtn" '+attrs+' data-port="'+i+'" aria-label="Remove '+what+' '+(i+1)+'">×</button></span>'}).join(''):'<span class="empty">nothing yet</span>'};
   h+=line('<label for="dev-place-'+esc(r.id)+'">Where it is</label>','<input type="text" id="dev-place-'+esc(r.id)+'" data-dev-place="'+esc(r.id)+'" value="'+esc(r.place||'')+'" placeholder="Rack Room" style="max-width:220px">');
-  if(r.ndi)h+=line('<label for="ndi-name-'+esc(r.id)+'">Name</label>','<input type="text" id="ndi-name-'+esc(r.id)+'" data-ndi-name="'+esc(r.id)+'" value="'+esc(r.ndi.name||'')+'" placeholder="Lobby TV decoder" style="max-width:220px"><span class="note">'+(r.ndi.signIn==='ok'?(r.ndi.ndiName?'Its NDI name is "'+esc(r.ndi.ndiName)+'". ':'')+'A name entered here is shown in its place.':'The unit does not give its own name without a sign-in.')+'</span>');
+  if(r.ndi)h+=line('<label for="ndi-name-'+esc(r.id)+'">Name</label>','<input type="text" id="ndi-name-'+esc(r.id)+'" data-ndi-name="'+esc(r.id)+'" value="'+esc(r.ndi.name||'')+'" placeholder="Lobby TV decoder" style="max-width:220px"><span class="note">'+(r.ndi.signIn==='ok'?(r.ndi.unit?'The unit is named "'+esc(r.ndi.unit)+'". ':'')+(r.ndi.kind==='encoder'&&r.ndi.ndiName?'It sends as "'+esc(r.ndi.ndiName)+'". ':'')+'A name entered here is shown in its place.':'The unit does not give its own name without a sign-in.')+'</span>');
   if(r.ndi&&r.ndi.kind==='encoder')h+=line('<label for="ndi-feed-'+esc(r.id)+'">Fed by router output</label>','<select id="ndi-feed-'+esc(r.id)+'" data-ndi-feed="'+esc(r.id)+'"><option value="">Not set</option>'+RT.outL.map(function(l,o){return '<option value="'+o+'"'+(r.ndi.feed===o?' selected':'')+'>Router out '+(o+1)+' · '+esc(clean(l))+'</option>'}).join('')+'</select><span class="note">The router output cabled to this encoder\'s input. With it set, a decoder showing this encoder can be followed back to its picture.</span>');
   if(r.core)h+=line('Tied together','<span class="note">Router outputs 1–'+TIE_IN+' feed switcher inputs 1–'+TIE_IN+'. Switcher outputs 1–'+TIE_OUT+' come back on router inputs 1–'+TIE_OUT+'.</span>');
   if(r.roomObj){var ro=r.roomObj,lk=LINKS.filter(function(l){return l.room===ro.id})[0]||{rtrOut:null,input:null};

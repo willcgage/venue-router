@@ -519,6 +519,20 @@ test('a signed-in decoder is followed to the encoder it is showing, and on to th
   assert.match(p.ndiLines(n[6])[0], /Not signed in yet/);
   assert.ok(plain(p.findings()).some(f => f.nav === 'devices' && /1 Magewell unit refused the saved sign-in/.test(f.t)));
 
+  // What the server works out wins: it sees a preset's address, which the page never does. A decoder's own NDI name is
+  // the source it shows, so it is never used as the decoder's name; the name the unit was given is.
+  const real = loadPage({ ...fixture.snapshot(), mwSignIn: true, ndis: [
+    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-ONE', ndiName: 'TX-A', feed: 6, up: true, from: null },
+    { id: 'ndi-2', place: 'Lobby', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-ONE', ndiName: 'CH-3', source: 'CH-3', sourceNdi: false, presetUrl: 'ndi://10.0.0.7:5961', up: true, from: 'ndi-1' },
+    { id: 'ndi-3', place: 'Hall', name: '', signIn: 'ok', kind: 'decoder', unit: '', ndiName: 'CH-1', source: 'CH-1', sourceNdi: false, presetUrl: 'rtsp://10.0.0.9/a', up: true, from: null },
+  ] });
+  const rn = real.ndis();
+  assert.deepEqual(rn.map(x => real.ndiName(x)), ['ENC-ONE', 'DEC-ONE', 'NDI decoder in Hall']);
+  assert.equal(real.ndiFrom(rn[1]).id, 'ndi-1');
+  assert.deepEqual(plain(real.ndiLines(rn[1])), ['Showing "CH-3"', 'That is ENC-ONE, fed by router out 7', 'Picture: ' + picture]);
+  assert.deepEqual(plain(real.ndiLines(rn[2])), ['Showing "CH-1"', 'A preset saved on the unit, pointing at rtsp://10.0.0.9/a. Not matched to an encoder listed here']);
+  assert.deepEqual(plain(real.ndiLines(rn[0])), ['Sends as "TX-A"', 'Fed by router out 7, showing ' + picture, 'Shown on DEC-ONE']);
+
   // With no sign-in saved, a unit is status only, as before
   const off = loadPage({ ...fixture.snapshot(), ndis: [{ id: 'ndi-1', place: 'Rack', name: '', up: true }] });
   assert.match(off.ndiLines(off.ndis()[0])[0], /^Status only/);

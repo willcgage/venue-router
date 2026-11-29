@@ -689,14 +689,14 @@ Those are the two questions a unit answers for anyone on the network. Everything
 Under **Magewell sign-in** on the Devices page, enter the user name and password the units use, and choose Save sign-in. One sign-in is used for every unit. Signed in, each unit also gives:
 
 - whether it is an encoder or a decoder, its model and its firmware;
-- its NDI name;
+- the name the unit was given, and its NDI name;
 - for a decoder, the source it is showing.
 
-For each encoder, open it on the Devices page and set **Fed by router output**: the router output cabled to its input. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder by its NDI name, and the encoder's router output says what the picture is. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
+For each encoder, open it on the Devices page and set **Fed by router output**: the router output cabled to its input. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder, and the encoder's router output says what the picture is. Where a decoder shows one of its own saved presets, the app looks up where that preset points and matches that. A match is made on the encoder's NDI name, the name it was given, or its network address. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
 
 What the app does with the sign-in:
 
-- **It only reads.** It signs in and asks for a unit's summary and, on a decoder, its selected source. It never selects a source or changes a setting.
+- **It only reads.** It signs in and asks for a unit's summary and, on a decoder, its selected source and its list of saved presets. It never selects a source or changes a setting.
 - **The password stays on the computer that runs the app.** It is kept in `magewell-auth.json` in the data folder, as the user name and the MD5 of the password, which is the form the unit itself asks for. It is not in the feed, is never sent to a browser, is not written to the log and cannot be read back on the page. To change it, enter it again. Treat that file like a password: anyone who can read it can sign in to the units.
 - **A refused sign-in is not repeated.** If a unit refuses the name or password, the app says so under Worth a look and does not try that unit again until the sign-in is changed, so a wrong password cannot lock a unit out.
 - **Remove sign-in** deletes the file, and the units go back to status only.

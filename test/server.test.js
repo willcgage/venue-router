@@ -372,9 +372,11 @@ function pretendMagewell(kind, { user = 'Admin', password = 'right-one' } = {}) 
     }
     if (!sessions.has(sid)) return send({ status: 37 });
     if (m === 'get-summary-info') return send(kind === 'encoder'
-      ? { status: 0, device: { name: 'Pro Convert', model: 'SDI TX', 'fw-version': '1.1.72', 'input-state': 'locked' }, ndi: { name: 'TX-A', enabled: true, 'num-clients': 2 } }
-      : { status: 0, device: { name: 'Pro Convert', model: 'NDI to HDMI', 'fw-version': '1.1.157' }, ndi: { name: 'RX-1', connected: true } });
-    if (m === 'get-channel') return kind === 'decoder' ? send({ status: 0, name: 'UNIT-1 (TX-A)', 'ndi-name': true }) : send({ status: 9 });
+      ? { status: 0, device: { name: 'ENC-ONE', model: 'SDI TX', 'fw-version': '1.1.72', 'input-state': 'locked' }, ndi: { name: 'TX-A', enabled: true, 'num-clients': 2 } }
+      : { status: 0, device: { name: 'Pro Convert', model: 'NDI to HDMI', 'fw-version': '1.1.157' }, ndi: { name: 'CH-3', connected: true } });
+    if (m === 'get-channel') return kind === 'decoder' ? send({ status: 0, name: 'CH-3', 'ndi-name': false }) : send({ status: 9 });
+    // The preset's address carries a sign-in of its own and names the encoder only after the "?"
+    if (m === 'list-channels') return kind === 'decoder' ? send({ status: 0, channels: [{ name: 'CH-1', url: 'rtsp://10.0.0.9/a' }, { name: 'CH-3', url: 'ndi://viewer:stream-secret@10.0.0.7:5961?name=ENC-ONE (TX-A)' }] }) : send({ status: 9 });
     send({ status: 9 });
   });
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
@@ -413,10 +415,15 @@ test('the app signs in to Magewell units, only reads, and keeps the sign-in to i
   r = await app.post('/magewell-auth', { user: 'Admin', password: 'right-one' });
   assert.equal(r.status, 204);
   f = await until(x => x.ndis.every(n => n.signIn === 'ok'));
-  assert.deepEqual(f.ndis.map(n => [n.kind, n.model, n.fw, n.ndiName, n.source, n.sourceNdi, n.feed]), [
-    ['encoder', 'Pro Convert SDI TX', '1.1.72', 'TX-A', '', null, 6],
-    ['decoder', 'Pro Convert NDI to HDMI', '1.1.157', 'RX-1', 'UNIT-1 (TX-A)', true, null],
+  f = await until(x => x.ndis[1].from === 'ndi-1');
+  assert.deepEqual(f.ndis.map(n => [n.kind, n.model, n.unit, n.fw, n.ndiName, n.source, n.sourceNdi, n.feed, n.from]), [
+    ['encoder', 'Pro Convert SDI TX', 'ENC-ONE', '1.1.72', 'TX-A', '', null, 6, null],
+    // A unit never given a name reports its family name, which is not kept as a name
+    ['decoder', 'Pro Convert NDI to HDMI', '', '1.1.157', 'CH-3', 'CH-3', false, null, 'ndi-1'],
   ]);
+  // The decoder shows a preset; the preset's address names the encoder, so the two are tied. What is kept of the
+  // address has its own sign-in and everything after the "?" taken off.
+  assert.equal(f.ndis[1].presetUrl, 'ndi://10.0.0.7:5961');
 
   // A unit that forgets the session is signed in to again, without fuss
   const before = dec.asked.filter(m => m === 'login').length;
@@ -427,7 +434,7 @@ test('the app signs in to Magewell units, only reads, and keeps the sign-in to i
 
   // Only ever asked, never told: nothing that sets, selects, adds or removes
   assert.deepEqual([...new Set(enc.asked)].sort(), ['get-signal-info', 'get-summary-info', 'login', 'ping']);
-  assert.deepEqual([...new Set(dec.asked)].sort(), ['get-channel', 'get-signal-info', 'get-summary-info', 'login', 'ping']);
+  assert.deepEqual([...new Set(dec.asked)].sort(), ['get-channel', 'get-signal-info', 'get-summary-info', 'list-channels', 'login', 'ping']);
 
   // The password is nowhere: not in the saved file, not in the feed, not in the log
   const saved = fs.readFileSync(path.join(app.dir, 'magewell-auth.json'), 'utf8');
@@ -435,6 +442,7 @@ test('the app signs in to Magewell units, only reads, and keeps the sign-in to i
   assert.deepEqual(JSON.parse(saved), { user: 'Admin', hash });
   for (const [where, text] of [['the file', saved], ['the feed', JSON.stringify(await app.feed())], ['the log', app.log()], ['venue.json', JSON.stringify(app.file('venue.json'))]]) {
     assert.ok(!text.includes('right-one') && !text.includes('wrong-one'), 'a password is in ' + where);
+    assert.ok(!text.includes('stream-secret') && !text.includes('viewer:'), 'the sign-in inside a preset address is in ' + where);
     if (where !== 'the file') assert.ok(!text.includes(hash), 'the hash is in ' + where);
   }
 
@@ -452,7 +460,7 @@ test('the app signs in to Magewell units, only reads, and keeps the sign-in to i
   f = await until(x => x.ndis.every(n => n.signIn === 'off'));
   assert.equal(f.mwSignIn, false);
   assert.equal(fs.existsSync(path.join(app.dir, 'magewell-auth.json')), false);
-  assert.deepEqual(f.ndis.map(n => [n.kind, n.ndiName, n.source]), [[null, '', ''], [null, '', '']]);
+  assert.deepEqual(f.ndis.map(n => [n.kind, n.unit, n.ndiName, n.source, n.presetUrl, n.from]), [[null, '', '', '', '', null], [null, '', '', '', '', null]]);
 
   // With a PIN set, saving a sign-in needs it
   await app.post('/auth/pin', { pin: '482915' });

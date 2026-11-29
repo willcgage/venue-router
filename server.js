@@ -306,7 +306,8 @@ function probeConv(ip, ms) {
 // Magewell Pro Convert (an NDI encoder or decoder), over its own web interface. Whether a unit is there and what
 // picture it reports need no sign-in. Its model, its NDI name and, for a decoder, the source it is showing do.
 //
-// With a sign-in saved, the app signs in and asks three things: "get-summary-info", "get-channel" and nothing else.
+// With a sign-in saved, the app signs in and asks for "get-summary-info" and, on a decoder, "get-channel" and
+// "list-channels", and nothing else.
 // It never sends a request that changes a unit: no source is selected, no setting is written.
 //
 // The sign-in is kept in magewell-auth.json as the user name and the MD5 of the password, which is the form the unit
@@ -340,7 +341,10 @@ async function probeNdi(ip, ms) {
 // Watches one unit: asks every ten seconds whether it is there and what picture it reports.
 function magewell(ip, onChange) {
   // signIn is "off" (none saved), "ok", "failed" (the unit refused the name or password) or "error" (no usable answer)
-  const blank = () => ({ signIn: 'off', kind: null, model: 'Magewell Pro Convert', fw: '', ndiName: '', source: '', sourceNdi: null });
+  // unit is the name the unit has been given; presetUrl is where a decoder's selected preset points, with any sign-in
+  // and anything after a "?" taken off before it is kept
+  const blank = () => ({ signIn: 'off', kind: null, model: 'Magewell Pro Convert', unit: '', fw: '', ndiName: '', source: '', sourceNdi: null, presetUrl: '' });
+  const tidyUrl = u => text(String(u || '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^\/@\s]*@/i, '$1').split('?')[0]);
   const st = { ...blank(), signal: null, up: false };
   let closed = false, timer = null, last = '', misses = 0, busy = false;
   let sid = null, gen = -1, refusedGen = -1;
@@ -363,16 +367,30 @@ function magewell(ip, onChange) {
       if (!sum || sum.status !== 0) return { ...blank(), signIn: 'error' };
       const dev = sum.device || {}, ndi = sum.ndi || {};
       // An encoder reports the state of its input; a decoder has none
-      const out = { signIn: 'ok', kind: 'input-state' in dev ? 'encoder' : 'decoder', model: [text(dev.name), text(dev.model)].filter(Boolean).join(' ') || 'Magewell Pro Convert', fw: text(dev['fw-version']), ndiName: text(ndi.name), source: '', sourceNdi: null };
+      // "name" is the name the unit was given. One that was never named reports the family name, which says nothing.
+      const given = text(dev.name);
+      const out = { signIn: 'ok', kind: 'input-state' in dev ? 'encoder' : 'decoder', model: dev.model ? 'Pro Convert ' + text(dev.model) : 'Magewell Pro Convert', unit: /^pro convert$/i.test(given) ? '' : given, fw: text(dev['fw-version']), ndiName: text(ndi.name), source: '', sourceNdi: null, presetUrl: '' };
+      let raw = '';
       if (out.kind === 'decoder') {
         const ch = await mwGet(ip, '/mwapi?method=get-channel', 4000, false, sid);
-        if (ch && ch.status === 0) { out.source = text(ch.name); out.sourceNdi = ch['ndi-name'] === true ? true : ch['ndi-name'] === false ? false : null; }
-        else { out.source = st.source; out.sourceNdi = st.sourceNdi; }
+        if (ch && ch.status === 0) {
+          out.source = text(ch.name); out.sourceNdi = ch['ndi-name'] === true ? true : ch['ndi-name'] === false ? false : null;
+          // A source picked from the unit's own list of presets is known by the preset's name; where it points is in that list
+          if (out.source && out.sourceNdi !== true) {
+            const list = await mwGet(ip, '/mwapi?method=list-channels', 4000, false, sid);
+            const hit = list && list.status === 0 && Array.isArray(list.channels) ? list.channels.find(c => c && c.name === ch.name) : null;
+            if (hit && typeof hit.url === 'string') { raw = hit.url.slice(0, 400); out.presetUrl = tidyUrl(hit.url); }
+            else if (out.source === st.source) { raw = st.rawUrl; out.presetUrl = st.presetUrl; }
+          }
+        } else { out.source = st.source; out.sourceNdi = st.sourceNdi; out.presetUrl = st.presetUrl; raw = st.rawUrl; }
       }
+      st.rawUrl = raw;
       return out;
     }
     return { ...blank(), signIn: 'error' };
   }
+  // The preset's address as the unit gave it, used only here to find which encoder it points at. Never sent anywhere.
+  Object.defineProperty(st, 'rawUrl', { enumerable: false, writable: true, value: '' });
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearTimeout(timer); } });
   // Asks again now, for when the saved sign-in has just changed
   Object.defineProperty(st, 'kick', { enumerable: false, value: () => { if (closed || busy) return; clearTimeout(timer); poll(); } });
@@ -395,7 +413,8 @@ function magewell(ip, onChange) {
     st.up = ok || (st.up && misses < 2);
     st.signal = st.up ? signal : null;
     if (more) Object.assign(st, more); else if (!st.up || !mwAuth) Object.assign(st, blank(), mwAuth ? { signIn: st.signIn } : {});
-    const now = JSON.stringify([st.up, st.signal, st.signIn, st.kind, st.model, st.fw, st.ndiName, st.source, st.sourceNdi]);
+    if (!more) st.rawUrl = '';
+    const now = JSON.stringify([st.up, st.signal, st.signIn, st.kind, st.model, st.unit, st.fw, st.ndiName, st.source, st.sourceNdi, st.presetUrl, st.rawUrl]);
     if (now !== last) { last = now; onChange(); }
     timer = setTimeout(poll, MW_POLL_MS);
   }
@@ -725,6 +744,23 @@ const GUARDED = ['/normal', '/spaces', '/prefs', '/devices', '/floor-image', '/f
 
 const clients = new Map();
 let lastBody = '', lastJson = null, lastPublic = null, timer = null;
+// Which encoder a decoder is showing, as that encoder's id. The decoder's source, or the address its preset points at,
+// is searched for an encoder's NDI name, its given name or its network address; the longest match wins.
+function ndiShows(n) {
+  if (n.st.kind !== 'decoder' || !n.st.source) return null;
+  const hay = (n.st.source + '\n' + (n.st.rawUrl || '')).toLowerCase();
+  let best = null;
+  for (const e of ndis) {
+    if (e.st.kind !== 'encoder') continue;
+    const host = String(e.ip).replace(/:\d+$/, '').toLowerCase();
+    const keys = [e.st.ndiName, e.st.unit].filter(k => k && k.length >= 3).map(k => k.toLowerCase()).filter(k => hay.includes(k));
+    // An address must match whole: 10.0.0.2 is not found inside 10.0.0.25
+    if (host && new RegExp('(^|[^0-9.])' + host.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&') + '($|[^0-9.])').test(hay)) keys.push(host);
+    const len = Math.max(0, ...keys.map(k => k.length));
+    if (len && (!best || len > best.len)) best = { id: e.id, len };
+  }
+  return best ? best.id : null;
+}
 // Normal service is a saved copy of the routes, kept in a local file. Saving it never touches the hardware.
 const NORMAL_FILE = dataFile('normal-service.json');
 let normal = null;
@@ -750,7 +786,7 @@ function push() {
     decks: decks.map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns, ...d.st, up: d.st.up })),
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
-    ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up })), mwSignIn: !!mwAuth,
+    ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up, from: ndiShows(n) })), mwSignIn: !!mwAuth,
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
   const body = JSON.stringify(data);
   if (body === lastBody) return;
@@ -758,7 +794,7 @@ function push() {
   // Device addresses only go to engineers. Everyone else gets the same state without them.
   const taken = '{"taken":"' + new Date().toISOString() + '",';
   lastJson = taken + body.slice(1);
-  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), ndis: data.ndis.map(({ ip, ...n }) => n) }).slice(1);
+  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
   for (const [res, eng] of clients) res.write('data: ' + (eng ? lastJson : lastPublic) + '\n\n');
 }
 
