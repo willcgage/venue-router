@@ -544,7 +544,10 @@ function renderOverview(){
   $('main').innerHTML=h}
 
 /* ---------- engineer PIN ---------- */
+/* The page is drawn again every time the system reports a change, which during a service is many times a minute. The
+   PIN form is left in place when it is already there, so the field keeps the cursor and what has been typed. */
 function renderPin(){
+  if($('pin-form')){if($('pin-msg').textContent!==pinErr)$('pin-msg').textContent=pinErr;return}
   $('main').innerHTML='<section class="s-status"><div><div class="s-big">Enter the Engineer PIN</div><p>Engineer view changes the setup for everyone, so it is locked.</p></div></section>'+
     '<form id="pin-form" class="s-choose" autocomplete="off"><label for="pin-in" style="font-weight:500">PIN</label><input type="password" id="pin-in" inputmode="numeric" maxlength="8" autocomplete="off" aria-describedby="pin-msg" style="font-size:22px;letter-spacing:.3em;max-width:220px;min-height:52px">'+
     '<p id="pin-msg" role="alert" style="color:var(--bad);font-size:14px;font-weight:400;min-height:1.4em">'+esc(pinErr)+'</p>'+
@@ -553,7 +556,7 @@ document.addEventListener('submit',function(e){if(e.target.id!=='pin-form')retur
   var v=$('pin-in').value;if(!v){pinErr='Enter the PIN first.';render();$('pin-in').focus();return}
   fetch('auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:v})}).then(function(r){
     if(r.ok){auth.ok=true;pinAsk=false;pinErr='';role='engineer';connectES();render();return}
-    return r.text().then(function(t){pinErr=t||'That PIN is not right.';render();$('pin-in').focus()})}).catch(function(){pinErr='The server did not answer. Try again.';render()})});
+    return r.text().then(function(t){pinErr=t||'That PIN is not right.';render();$('pin-in').value='';$('pin-in').focus()})}).catch(function(){pinErr='The server did not answer. Try again.';render()})});
 
 /* ---------- volunteer view ---------- */
 function renderSimple(){
@@ -1621,6 +1624,8 @@ function renderDevices(){
 function render(){
   if(dragging)return;
   var a=document.activeElement,fid=a&&a.id&&$('main').contains(a)?a.id:null,pos=fid&&a.selectionStart!=null?a.selectionStart:null;
+  /* A field the page does not keep a copy of would come back empty after a redraw; what was typed is put back */
+  var typed=fid&&a.tagName==='INPUT'&&/^(text|password|search)$/.test(a.type)?a.value:'';
   var simple=role==='volunteer';
   document.querySelector('.shell').classList.toggle('simple',simple);
   if(pinAsk&&simple){$('title').textContent='Venue Router';$('subtitle').textContent='Engineer view is locked.';renderPin();renderBar();return}
@@ -1630,7 +1635,7 @@ function render(){
   if(simple){if(view==='floor'){renderFloor();$('main').insertAdjacentHTML('afterbegin','<div><button type="button" class="btn lg" data-nav="overview">Back</button></div>')}else renderSimple()}
   else if(view==='overview')renderOverview();else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='spaces')renderSpaces();else renderDevices();
   renderBar();
-  if(fid&&$(fid)){$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
+  if(fid&&$(fid)){if(typed&&!$(fid).hasAttribute('value')&&$(fid).value==='')$(fid).value=typed;$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
 function go(v,room){view=v;plateSheet=false;if(v==='room'){roomId=room;pick=null;q='';showAll=false}var h=v==='room'?'room-'+room:v;try{if(location.hash!=='#'+h)location.hash=h}catch(e){}render();window.scrollTo(0,0)}
 
 document.addEventListener('click',function(e){
