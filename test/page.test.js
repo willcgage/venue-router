@@ -562,3 +562,98 @@ test('an encoder with no router output set is found by its name on a router outp
   assert.deepEqual(plain(p.ndiLines(n[4])), ['Showing "P1"', 'That is ENC-A, fed by router out 5 (by its label on the router)', 'Picture: ' + p.describe(4).title]);
   assert.match(p.ndiLines(n[2])[1], /not set, and no one router output is labelled with its name/);
 });
+
+test('an encoder is a pass-through, and the decoders showing it are the displays', () => {
+  const snap = fixture.snapshot();
+  snap.rtr.outL[12] = 'TX 1';
+  const ndis = [
+    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', feed: null, up: true, from: null },
+    { id: 'ndi-2', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-B', ndiName: 'TX-02', feed: 13, up: true, from: null },
+    { id: 'ndi-3', place: 'Office', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-B', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
+    { id: 'ndi-4', place: 'Atrium', name: 'Atrium left', signIn: 'ok', kind: 'decoder', unit: 'DEC-A', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
+    { id: 'ndi-5', place: 'Gym', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-C', source: 'LAPTOP (Slides)', sourceNdi: true, up: false, from: null },
+  ];
+  const p = loadPage({ ...snap, ndis, mwSignIn: true });
+  const n = p.ndis();
+  assert.equal(p.ndiOut(12).id, 'ndi-1', 'found by its label');
+  assert.equal(p.ndiOut(13).id, 'ndi-2', 'set by hand');
+  assert.equal(p.ndiOut(6), null);
+  assert.deepEqual(plain(p.ndiShownOn(n[0])).map(x => x.id), ['ndi-3', 'ndi-4']);
+
+  // The displays, in order of place, each with its picture and the way it gets there
+  const picture = p.describe(12).title;
+  assert.deepEqual(plain(p.ndiDisplays()), [
+    { id: 'ndi-4', name: 'Atrium left', place: 'Atrium', up: true, picture, known: true, via: 'ENC-A', out: 12 },
+    { id: 'ndi-5', name: 'DEC-C', place: 'Gym', up: false, picture: '"LAPTOP (Slides)"', known: false, via: '', out: null },
+    { id: 'ndi-3', name: 'DEC-B', place: 'Office', up: true, picture, known: true, via: 'ENC-A', out: 12 },
+  ]);
+  assert.match(p.ndiDisplaysHtml(false), /Displays on the network/);
+  assert.match(p.ndiDisplaysHtml(true), /Screens on the network/);
+
+  // The port list calls the output what it is
+  assert.equal(row(p.portRows('rtr', 'out'), 13).auto, 'ENC-A, an NDI encoder, shown on 2 displays');
+  // A signal path does not end at the encoder: it carries on to the displays
+  const two = plain(p.chainBoxes(p.trace(12), { d: 12 })).slice(-2);
+  assert.deepEqual(two.map(b => [b.kind, b.tag, b.title]), [['dev', 'Rack · NDI encoder', 'ENC-A'], ['end', 'On the network', '2 displays']]);
+  assert.deepEqual(two[1].lines, ['DEC-B · Office', 'Atrium left · Atrium']);
+  const none = plain(p.chainBoxes(p.trace(13), { d: 13 })).slice(-1)[0];
+  assert.deepEqual([none.title, none.lines], ['No display', ['No decoder is showing this encoder']]);
+  // An ordinary screen is still a screen
+  assert.match(plain(p.chainBoxes(p.trace(6), { d: 6 })).slice(-1)[0].tag, /Screen$/);
+  assert.equal(p.ndiUnder(6, false), '');
+  assert.match(p.ndiUnder(12, false), /shown on 2 displays/);
+
+  // With no decoders there is nothing to list
+  assert.equal(loadPage(fixture.snapshot()).ndiDisplaysHtml(false), '');
+});
+
+test('both maps run on past an encoder to the displays showing it', () => {
+  const snap = fixture.snapshot();
+  snap.rtr.outL[12] = 'TX 1';
+  snap.rtr.outL[13] = 'TX 2';
+  snap.spaces = [{ id: 'net', name: 'Network feeds', dests: [12, 13, 6], confirm: false, hidden: false, modes: [] }];
+  const ndis = [
+    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', model: 'Pro Convert SDI TX', fw: '1.0', feed: null, up: true, from: null },
+    { id: 'ndi-2', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-B', ndiName: 'TX-02', feed: null, up: true, from: null },
+    { id: 'ndi-3', place: 'Office', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-B', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
+    { id: 'ndi-4', place: 'Atrium', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-A', source: 'P1', sourceNdi: false, up: false, from: 'ndi-1' },
+    { id: 'ndi-5', place: 'Gym', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-C', source: 'LAPTOP (Slides)', sourceNdi: true, up: true, from: null },
+    { id: 'ndi-6', place: 'Store', name: '', up: true },
+  ];
+  const p = loadPage({ ...snap, ndis, mwSignIn: true });
+  const picture = p.describe(12).title;
+
+  // System map: the encoder's output gives way to a row for each display on it. An encoder nobody shows stays, marked.
+  const rows = plain(p.mapModel().screens);
+  assert.deepEqual(rows.map(r => [r.key, r.label, r.d]), [
+    ['d12:ndi-3', 'DEC-B · Office', 12], ['d12:ndi-4', 'DEC-A · Atrium', 12],
+    ['d13', rows[2].label, 13], ['d6', rows[3].label, 6],
+  ]);
+  assert.match(rows[2].label, /\(encoder, no display\)$/);
+  assert.doesNotMatch(rows[3].label, /encoder/);
+  assert.equal(rows[0].c.r2.key, rows[1].c.r2.key, 'both displays hang off the one router output');
+  // The path for one display ends at that display
+  const end = plain(p.chainBoxes(p.trace(12), { d: 12, ndi: 'ndi-4' })).slice(-2);
+  assert.deepEqual(end.map(b => [b.tag, b.title, !!b.warn]), [['Rack · NDI encoder', 'ENC-A', false], ['Atrium · Display', 'DEC-A', true]]);
+
+  // Whole system: each encoder is a box fed by the router, with its displays one step beyond it
+  const m = plain(p.sysModel());
+  const enc = m.R.find(b => b.key === 'sys:ndi-1');
+  assert.deepEqual([enc.tag, enc.title, enc.feed, enc.lines], ['Rack · NDI encoder', 'ENC-A', 'Out 13', ['Sends as "TX-01"', 'Carrying ' + picture, 'Shown on 2 displays']]);
+  assert.deepEqual(enc.kids.map(k => [k.key, k.tag, k.title, k.lines]), [
+    ['sys:ndi-3', 'Office · Display', 'DEC-B', [picture]], ['sys:ndi-4', 'Atrium · Display', 'DEC-A', [picture]],
+  ]);
+  const idle = m.R.find(b => b.key === 'sys:ndi-2');
+  assert.deepEqual([idle.feed, idle.kids, idle.lines[2]], ['Out 14', [], 'No display is showing it']);
+  // A display showing something else, and a unit that is not signed in, are still drawn
+  const other = m.R.find(b => b.key === 'sys:ndi-other');
+  assert.deepEqual([other.lines, other.feed, other.kids.map(k => k.title), other.kids[0].lines], [['LAPTOP (Slides)'], null, ['DEC-C'], ['Showing "LAPTOP (Slides)"']]);
+  const rest = m.R.find(b => b.key === 'sys:ndi');
+  assert.equal(rest.title, '1 NDI converter');
+  // The encoders' outputs are accounted for, so they are not also listed as loose outputs
+  assert.ok(!m.R.some(b => b.key === 'sys:other' && b.lines.some(l => /^TX /.test(l))));
+
+  // With no NDI units, nothing of this is drawn
+  const none = plain(loadPage(fixture.snapshot()).sysModel());
+  assert.ok(!none.R.some(b => /^sys:ndi/.test(b.key) || b.kids));
+});

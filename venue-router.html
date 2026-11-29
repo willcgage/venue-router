@@ -317,6 +317,25 @@ function ndiFeed(n){
   RT.outL.forEach(function(l,o){var lab=' '+ndiKey(l)+' ';if(keys.some(function(k){return lab.indexOf(' '+k+' ')>=0}))hits.push(o)});
   return hits.length===1?{o:hits[0],by:'label'}:null}
 function ndiFeedText(f){return 'router out '+(f.o+1)+(f.by==='label'?' (by its label on the router)':'')}
+/* An encoder is not a screen. It is a pass-through, like one more router: the router output that feeds it is carried
+   over the network to every decoder showing it, and those decoders are the displays.
+   ndiOut(d) is the encoder a router output feeds, if any; ndiShownOn(e) is the decoders showing an encoder. */
+function ndiOut(d){return NDIS.filter(function(e){if(e.kind!=='encoder')return false;var f=ndiFeed(e);return !!f&&f.o===d})[0]||null}
+function ndiShownOn(e){return NDIS.filter(function(x){return ndiFrom(x)===e})}
+/* Every decoder as a display: its name, where it is, the picture on it and how that picture gets there */
+function ndiDisplays(){
+  return NDIS.filter(function(x){return x.kind==='decoder'}).map(function(x){var e=ndiFrom(x),f=e&&ndiFeed(e);
+    return {id:x.id,name:ndiName(x),place:x.place||'',up:x.up!==false,picture:f?describe(f.o).title:x.source?'"'+x.source+'"':'Nothing selected',known:!!f,via:e?ndiName(e):'',out:f?f.o:null}})
+    .sort(function(a,b){return natCmp(a.place,b.place)||natCmp(a.name,b.name)})}
+function ndiDisplaysHtml(simple){
+  var list=ndiDisplays();if(!list.length)return '';
+  if(simple)return '<div class="s-label">Screens on the network</div><div class="s-list">'+list.map(function(x){return '<div class="s-row static"><b>'+esc(x.place||x.name)+'</b><span>'+esc(x.up?x.picture:'Not answering')+'<small>'+esc(x.place?x.name:'')+'</small></span></div>'}).join('')+'</div>';
+  return '<section class="card panel"><h2>Displays on the network'+info('ndi-displays','About displays on the network',['These are the screens fed over the network by NDI decoders. They are not on a router output of their own.','Each one shows an encoder, and the encoder is fed by one router output. So a picture gets to the screen by way of the router, the encoder, the network and the decoder.','An encoder is a pass-through, not a screen. Changing the router output that feeds it changes every display that shows it.'])+'</h2><div class="scroll"><table><thead><tr><th>Display</th><th>Where</th><th>Showing</th><th>By way of</th></tr></thead><tbody>'+list.map(function(x){return '<tr><td><b style="font-weight:600">'+esc(x.name)+'</b></td><td>'+esc(x.place)+'</td><td>'+(x.up?esc(x.picture):'<span class="chip warn">Not answering</span>')+'</td><td>'+(x.via?esc(x.via)+(x.out!==null?', router out '+(x.out+1):', router output not known'):'<span class="empty">not one of the encoders listed</span>')+'</td></tr>'}).join('')+'</tbody></table></div></section>'}
+/* The displays under an encoder's row in a list of screens */
+function ndiUnder(d,simple){
+  var e=ndiOut(d);if(!e)return '';var on=ndiShownOn(e);
+  if(simple)return on.length?on.map(function(x){return '<div class="s-row static" style="margin-left:22px"><b>'+esc(x.place||ndiName(x))+'</b><span>Shows this<small>'+esc(x.place?ndiName(x):'')+'</small></span></div>'}).join(''):'<div class="s-row static" style="margin-left:22px"><b>No display</b><span>Nothing is showing this encoder</span></div>';
+  return '<div class="row" style="cursor:default;padding-left:34px"><div class="nm"><small>'+(on.length?'On the network, shown on '+on.length+(on.length===1?' display':' displays'):'On the network. No display is showing it')+'</small></div><div class="now"><small>'+esc(on.map(function(x){return ndiName(x)+(x.place?' ('+x.place+')':'')}).join(', '))+'</small></div><div class="tags"></div></div>'}
 function ndiLines(n){
   if(n.signIn==='failed')return ['It refused the sign-in, so only its status is known'];
   if(n.signIn==='error')return ['It did not answer the sign-in, so only its status is known'];
@@ -626,7 +645,8 @@ function renderSimple(){
         g.modes.forEach(function(x,i){h+='<button type="button" class="s-preset'+(m===i?' on':'')+'" data-act="mode" data-g="'+g.id+'" data-i="'+i+'" aria-pressed="'+(m===i)+'">'+esc(x.name)+'</button>'});h+='</div>'}
       h+='<div class="s-label">Screens</div><div class="s-list">';
       g.dests.forEach(function(q){var s=describe(q),lk=RT.lock[q];
-        h+='<button type="button" class="s-row'+(pick===q?' sel':'')+'" data-dest="'+q+'" aria-expanded="'+(pick===q)+'">'+(drifted(q)?'<i class="s-flag" aria-hidden="true"></i>':'')+'<b>'+esc(outName(q))+'</b><span>'+esc(s.title)+(s.me?'<small>'+esc(s.sub)+'</small>':lk?'<small>Locked</small>':'')+(deckByFeed(q)?'<small style="color:'+(deckState(deckByFeed(q)).cls==='rec'?'var(--bad)':'var(--ink-2)')+';font-weight:500">'+esc(deckLine(deckByFeed(q)))+'</small>':'')+(monState(q)&&monState(q).bad?'<small style="color:var(--warn);font-weight:500">'+esc(monState(q).text)+'</small>':'')+'</span></button>';
+        h+='<button type="button" class="s-row'+(pick===q?' sel':'')+'" data-dest="'+q+'" aria-expanded="'+(pick===q)+'">'+(drifted(q)?'<i class="s-flag" aria-hidden="true"></i>':'')+'<b>'+esc(outName(q))+'</b><span>'+esc(s.title)+(s.me?'<small>'+esc(s.sub)+'</small>':lk?'<small>Locked</small>':'')+(deckByFeed(q)?'<small style="color:'+(deckState(deckByFeed(q)).cls==='rec'?'var(--bad)':'var(--ink-2)')+';font-weight:500">'+esc(deckLine(deckByFeed(q)))+'</small>':'')+(monState(q)&&monState(q).bad?'<small style="color:var(--warn);font-weight:500">'+esc(monState(q).text)+'</small>':'')+(ndiOut(q)?'<small>An encoder, not a screen. It sends this on to:</small>':'')+'</span></button>';
+        h+=ndiUnder(q,true);
         if(pick===q){
           h+='<div class="s-choose"><p>'+(lk?esc(outName(q))+' is locked and cannot be changed here.':'Choose what '+esc(outName(q))+' should show')+'</p>';
           if(!lk){h+='<div class="s-srcs">';COMMON.forEach(function(i){h+='<button type="button" class="s-src'+(S.RR[q]===i?' on':'')+'" data-src="'+i+'">'+esc(inName(i))+'</button>'});h+='</div>'}
@@ -666,7 +686,7 @@ function roomHtml(id,back){
     h+='</div></section>';return h}
   h+=(g.modes.length?'<div class="presets">'+presetsHtml(g,true)+'</div>':'')+'</div><div class="cols"><section class="card"><div class="rows">';
   g.dests.forEach(function(d){var s=describe(d);
-    h+='<div class="row'+(pick===d?' sel':'')+'" data-dest="'+d+'" tabindex="0" role="button" aria-pressed="'+(pick===d)+'"><div class="nm"><b>'+esc(outName(d))+'</b>'+(role==='engineer'?'<small>Router out '+(d+1)+' · '+esc(RT.outL[d])+'</small>':'')+'</div><div class="now"><b>'+esc(s.title)+'</b>'+(s.sub?'<small>'+esc(s.sub)+'</small>':'')+'</div><div class="tags">'+(drifted(d)?'<span class="chip warn">Changed</span>':'')+(RT.lock[d]?'<span class="chip">Locked</span>':'')+deckChip(d)+monChip(d)+'<button type="button" class="linkbtn" data-act="trace" data-d="'+d+'">Signal path</button></div></div>'});
+    h+='<div class="row'+(pick===d?' sel':'')+'" data-dest="'+d+'" tabindex="0" role="button" aria-pressed="'+(pick===d)+'"><div class="nm"><b>'+esc(outName(d))+'</b>'+(role==='engineer'?'<small>Router out '+(d+1)+' · '+esc(RT.outL[d])+'</small>':'')+'</div><div class="now"><b>'+esc(s.title)+'</b>'+(s.sub?'<small>'+esc(s.sub)+'</small>':'')+'</div><div class="tags">'+(drifted(d)?'<span class="chip warn">Changed</span>':'')+(RT.lock[d]?'<span class="chip">Locked</span>':'')+(ndiOut(d)?'<span class="chip">NDI encoder</span>':'')+deckChip(d)+monChip(d)+'<button type="button" class="linkbtn" data-act="trace" data-d="'+d+'">Signal path</button></div></div>'+ndiUnder(d,false)});
   h+='</div></section><aside class="card panel">';
   if(pick===null)h+='<h2>Change what a screen shows</h2><p class="empty">Select a screen on the left, then choose a source here. You can also drag a source onto a screen.</p>';
   else h+='<h2>Choose a source for '+esc(outName(pick))+'</h2>';
@@ -918,6 +938,7 @@ function knownEnd(dev,dir,n){
   if((m=monByFeed(n)))return monName(m.m)+' SDI '+(m.idx+1);
   r=LINKS.filter(function(l){return l.rtrOut===n})[0];if(r&&PLACES[r.room])return PLACES[r.room]+' switcher';
   if((m=patchOf('out',n)))return patchText(m);
+  var ne=ndiOut(n);if(ne)return ndiName(ne)+', an NDI encoder, shown on '+ndiShownOn(ne).length+(ndiShownOn(ne).length===1?' display':' displays');
   if((g=groupOf(n)))return 'Screen in '+g.name;
   return ''}
 /* The part of a router label that says what the port is for, with the port number, plate name and status notes taken off */
@@ -1163,7 +1184,10 @@ function mapModel(){
     var list=[];
     if(eff==='rooms')GROUPS.forEach(function(g){if(only&&g.id!==only)return;g.dests.forEach(function(d){list.push([d,g.name])})});
     else RT.outL.forEach(function(l,o){if(!mapNamed||!plainOut(l))list.push([o,'Router outputs'])});
-    list.forEach(function(x){
+    /* A router output that feeds an encoder is not a screen. Its row is replaced by one row for each display showing
+       that encoder, all sharing the output, so the map runs from the source to the screen on the wall. */
+    var list2=[];list.forEach(function(x){var ne=ndiOut(x[0]);if(!ne){list2.push(x);return}var on=ndiShownOn(ne);if(on.length)on.forEach(function(q){list2.push([x[0],x[1],q,ne])});else list2.push([x[0],x[1],null,ne])});
+    list2.forEach(function(x){
       var d=x[0],hops=trace(d,pl),last=hops[hops.length-1],mh=hops.filter(function(h){return h.me})[0],viaSw=!!(hops[2]&&hops[2].dev==='sw'),c={src:null,r1:null,sw:null,r2:null};
       if((mapPaths==='sw'&&!viaSw)||(mapPaths==='direct'&&viaSw))return;
       c.r2={key:'r2:'+hops[1].port,label:hops[1].port};
@@ -1174,7 +1198,9 @@ function mapModel(){
         if(hops[i]&&hops[i+1])c.r1={key:'r1:'+hops[i+1].port+'>'+hops[i].port,label:hops[i+1].port+' → '+hops[i].port.replace('Router ','')}}
       if(!(last.internal&&(!mh||last.mixEnd)))c.src={key:'src:'+last.label,label:friendly(last.label)+(last.internal?' (in switcher)':'')};
       if(c.src)used[c.src.key]=1;
-      rows.push({key:'d'+d,label:(eff==='all'?(d+1)+' · ':'')+outName(d),g:x[1],c:c,drift:drifted(d),lock:RT.lock[d],d:d})});
+      rows.push({key:'d'+d+(x[2]?':'+x[2].id:''),label:x[2]?ndiName(x[2])+(x[2].place?' · '+x[2].place:''):(eff==='all'?(d+1)+' · ':'')+outName(d)+(x[3]?' (encoder, no display)':''),g:x[1],c:c,drift:drifted(d),lock:RT.lock[d],d:d,ndi:x[2]?x[2].id:undefined})});
+    /* Something that pointed at the router output now points at the first display on it */
+    if(mapSel&&/^d\d+$/.test(mapSel)&&!rows.some(function(r){return r.key===mapSel})){var alt=rows.filter(function(r){return r.key.indexOf(mapSel+':')===0})[0];if(alt)mapSel=alt.key}
     if(mapUnused)RT.inL.forEach(function(l,i){var k='src:'+clean(l);if(i<TIE_OUT||used[k]||(mapNamed&&plainIn(l)))return;used[k]=1;extra.push({key:k,col:'src',label:friendly(l),unused:true})})}
   else{
     dev.outL.forEach(function(l,o){
@@ -1245,6 +1271,10 @@ function chainBoxes(hops,end){
     if(pjOut)boxes.push(panelBox(pjOut));
     if(rec){var rs=deckState(rec);boxes.push({kind:'end',tag:(rec.place?rec.place+' · ':'')+'Recorder',title:deckName(rec),lines:['Records this feed',deckLine(rec)],warn:rs.cls==='warn'||rs.cls==='bad'})}
     else if(mon){var ms=monState(d);boxes.push({kind:'end',tag:(mon.m.place?mon.m.place+' · ':'')+'Monitor',title:monName(mon.m),lines:[ms&&ms.bad?ms.text:'Showing this feed on SDI '+(mon.idx+1)],warn:!!(ms&&ms.bad)})}
+    else if(ndiOut(d)){var ne=ndiOut(d),on=ndiShownOn(ne);if(end.ndi)on=on.filter(function(x){return x.id===end.ndi});
+      boxes.push({kind:'dev',tag:(ne.place?ne.place+' · ':'')+'NDI encoder',title:ndiName(ne),lines:[ne.ndiName?'Sends as "'+ne.ndiName+'"':'On the network'].concat(drifted(d)?['Its feed differs from '+refName()]:[]),warn:drifted(d)});
+      if(on.length===1)boxes.push({kind:'end',tag:(on[0].place?on[0].place+' · ':'')+'Display',title:ndiName(on[0]),lines:['Shows this over the network'],warn:on[0].up===false});
+      else boxes.push({kind:'end',tag:'On the network',title:on.length?on.length+' displays':'No display',lines:on.length?firstFew(on.map(function(x){return ndiName(x)+(x.place?' · '+x.place:'')}),6):['No decoder is showing this encoder']})}
     else boxes.push({kind:'end',tag:g2?g2.name+' · Screen':'Screen',title:outName(d),lines:drifted(d)?['Differs from '+refName()]:[],warn:drifted(d)})}
   return boxes}
 function chainHtml(boxes){
@@ -1322,23 +1352,42 @@ function sysModel(){
     R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:[m.input?'Showing '+m.input:'Input not reported'],feed:f.length?'Out '+ranges(f):'',
       detail:[['Fed by router outputs',portNames(RT.outL,f)||'Not set']]})});
   PANELS.forEach(function(p){var pb=panelSide(p,'out');if(pb)R.push(pb)});
+  NDIS.forEach(function(n){var nf=n.kind==='encoder'&&ndiFeed(n);if(nf)outUsed[nf.o]=1});
   var other=[];RT.outL.forEach(function(l,o){if(!outUsed[o]&&!plainOut(l))other.push(o)});
   if(other.length)R.push({key:'sys:other',kind:'end',tag:'Not in a space or device',title:other.length+' other named outputs',lines:firstFew(other.map(function(o){return outName(o)+': '+describe(o).title}),6),feed:other.length+' outputs',
     detail:other.map(function(o){return ['Router out '+(o+1)+' · '+outName(o),'showing '+describe(o).title]})});
-  if(NDIS.length){var upN=NDIS.filter(function(n){return n.up!==false}).length;
-    R.push({key:'sys:ndi',kind:'ndi',tag:'On the NDI network',title:NDIS.length+(NDIS.length===1?' NDI converter':' NDI converters'),warn:LIVE&&upN<NDIS.length,lines:[LIVE?upN+' of '+NDIS.length+' answering':'Status not known in a snapshot'].concat(NDIS.some(function(n){return n.signIn==='ok'})?firstFew(NDIS.filter(function(n){return n.kind==='decoder'&&n.source}).map(function(n){var e=ndiFrom(n);return ndiName(n)+': '+(e?ndiName(e):n.source)}),4):['Status only, not part of a traced path']),feed:null,
-      detail:NDIS.map(function(n){return [ndiName(n),(n.up===false?'not answering':n.signIn==='ok'?ndiLines(n).join('. '):n.signal?'picture '+ndiPicture(n):'answering')]})})}
+  /* An encoder is fed by the router like any other device. The displays showing it are its "kids", drawn one column
+     further out, so the picture can be followed from the router to the screen. */
+  var ndiKid=function(x){var e=ndiFrom(x),f=e&&ndiFeed(e),ln=ndiLines(x);
+    return {key:'sys:'+x.id,kind:'end',tag:tagOf(x.place,'Display'),title:ndiName(x),dot:dot(x.up!==false),lines:[f?describe(f.o).title:x.source?'Showing "'+x.source+'"':'Nothing selected'],
+      detail:[['Showing',ln[0]||'Not known'],['By way of',ln.slice(1).join('. ')||'Not known'],['Decoder',(x.model||'Magewell Pro Convert')+(x.fw?', firmware '+x.fw:'')]]}};
+  NDIS.filter(function(n){return n.kind==='encoder'}).forEach(function(e){var f=ndiFeed(e),on=ndiShownOn(e);
+    R.push({key:'sys:'+e.id,kind:'dev',tag:tagOf(e.place,'NDI encoder'),title:ndiName(e),dot:dot(e.up!==false),
+      lines:[e.ndiName?'Sends as "'+e.ndiName+'"':'On the network',f?'Carrying '+describe(f.o).title:'Router output not known',on.length?'Shown on '+on.length+(on.length===1?' display':' displays'):'No display is showing it'],
+      feed:f?'Out '+(f.o+1):'',kids:on.map(ndiKid),
+      detail:[['Fed by',f?'Router output '+portNames(RT.outL,[f.o])+(f.by==='label'?' (by its label on the router)':''):'Not set. Set it on the Devices page.'],['Sends as',e.ndiName||'Not reported'],['Shown on',on.map(function(x){return ndiName(x)+(x.place?' ('+x.place+')':'')}).join(', ')||'No display'],['Encoder',(e.model||'Magewell Pro Convert')+(e.fw?', firmware '+e.fw:'')]]})});
+  var looseD=NDIS.filter(function(n){return n.kind==='decoder'&&!ndiFrom(n)});
+  if(looseD.length){var lsrc={};looseD.forEach(function(x){lsrc[x.source||'nothing selected']=1});
+    R.push({key:'sys:ndi-other',kind:'ndi',tag:'On the NDI network',title:'Other sources',lines:firstFew(Object.keys(lsrc),4),feed:null,kids:looseD.map(ndiKid),
+      detail:[['What this is','Displays showing something that is not one of the encoders listed here, such as a computer sending NDI'],['Sources',Object.keys(lsrc).join(', ')]]})}
+  var restN=NDIS.filter(function(n){return !n.kind});
+  if(restN.length){var upN=restN.filter(function(n){return n.up!==false}).length;
+    R.push({key:'sys:ndi',kind:'ndi',tag:'On the NDI network',title:restN.length+(restN.length===1?' NDI converter':' NDI converters'),warn:LIVE&&upN<restN.length,lines:[LIVE?upN+' of '+restN.length+' answering':'Status not known in a snapshot','Status only, not part of a traced path'],feed:null,
+      detail:restN.map(function(n){return [ndiName(n),(n.up===false?'not answering':n.signIn==='failed'?'refused the sign-in':n.signal?'picture '+ndiPicture(n):'answering')]})})}
   var nl=RT.lock?RT.lock.filter(Boolean).length:0,ndAll=allDests().filter(drifted).length;
   var rtr={key:'sys:rtr',kind:'rtr',tag:tagOf(PLACES.rtr,RT.model||'Router'),title:RT.name||'Router',dot:dot(!!c.rtr),open:'rtr',
     lines:[RT.inL.length+' inputs, '+RT.outL.length+' outputs'].concat(nl?[nl+(nl===1?' output locked':' outputs locked')]:[],NORMAL?[ndAll?ndAll+(ndAll===1?' screen differs from ':' screens differ from ')+refName():'Every screen matches '+refName()]:[]),
     detail:[['Size',RT.inL.length+' inputs, '+RT.outL.length+' outputs'],['Tied to the switcher',TIE_IN||TIE_OUT?'Outputs 1–'+TIE_IN+' go to it and inputs 1–'+TIE_OUT+' come back from it':'Not tied']]};
   return {L:L,R:R,rtr:rtr}}
 function renderSystem(){
-  var m=sysModel(),W=1200,BW=300,XC=450,XR=900,GAP=14,svg='<defs><marker id="sys-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--brand)"/></marker></defs>',said=[];
-  var all=m.L.concat(m.R,[m.rtr]);
+  var m=sysModel(),W=1200,BW=300,XC=450,XR=900,XN=1350,GAP=14,svg='<defs><marker id="sys-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--brand)"/></marker></defs>',said=[];
+  var kids=[];m.R.forEach(function(b){(b.kids||[]).forEach(function(k){kids.push(k)})});
+  if(kids.length)W=XN+BW;
+  var all=m.L.concat(m.R,kids,[m.rtr]);
   if(mapSel&&!all.some(function(b){return b.key===mapSel}))mapSel=null;
   var bh=function(b){return Math.max(64,48+b.lines.length*17+(b.lines.length?6:0))};
-  var stack=function(list){var y=6;list.forEach(function(b){b.y=y;b.h=bh(b);y+=b.h+GAP});return y-GAP};
+  /* A box with displays beyond it is made as tall as they are together, so each stays level with its own */
+  var stack=function(list){var y=6;list.forEach(function(b){var ks=b.kids||[],kh=ks.reduce(function(t,k){return t+bh(k)},0)+GAP*Math.max(0,ks.length-1);b.y=y;b.h=Math.max(bh(b),kh);var ky=y;ks.forEach(function(k){k.y=ky;k.h=bh(k);ky+=k.h+GAP});y+=b.h+GAP});return y-GAP};
   var H=Math.max(stack(m.L),stack(m.R),bh(m.rtr)+6);
   m.rtr.y=6;m.rtr.h=H-6;
   var box=function(b,x){var sel=mapSel===b.key,fill=b.kind==='sw'?'var(--sw-soft)':b.kind==='rtr'?'var(--brand-soft)':b.kind==='ndi'?'var(--surface-2)':'var(--surface)',stroke=sel?'var(--brand)':b.warn?'var(--warn)':b.kind==='sw'?'var(--sw)':b.kind==='rtr'?'var(--brand)':'var(--ink-2)';
@@ -1354,7 +1403,9 @@ function renderSystem(){
     if(b.feed!==undefined&&b.feed!==null)svg+=wire(XC,BW,b.y+(two?24:32),b.feed);
     if(b.ret!==undefined&&b.ret!==null)svg+=wire(BW,XC,b.y+(two?50:32),b.ret);
     svg+=box(b,0);said.push(b.title)});
-  m.R.forEach(function(b){if(b.feed!==null&&b.feed!==undefined)svg+=wire(XC+BW,XR,b.y+32,b.feed);svg+=box(b,XR);said.push(b.title)});
+  m.R.forEach(function(b){if(b.feed!==null&&b.feed!==undefined)svg+=wire(XC+BW,XR,b.y+32,b.feed);
+    (b.kids||[]).forEach(function(k){svg+='<path class="flowline" marker-end="url(#sys-arrow)" d="M'+(XR+BW)+' '+(b.y+32)+' H'+(XR+BW+75)+' V'+(k.y+32)+' H'+(XN-3)+'" fill="none" stroke="var(--brand)" stroke-width="2"/>'+box(k,XN);said.push(k.title)});
+    svg+=box(b,XR);said.push(b.title)});
   svg+=box(m.rtr,XC);
   var h='<div class="field"><label for="map-scope" style="font-weight:500">Show</label><select id="map-scope">'+mapOpts().map(function(o){return '<option value="'+esc(o[0])+'"'+(o[0]===mapScope?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+'</select>';
   var down=all.filter(function(b){return b.dot==='bad'}).length;
@@ -1367,8 +1418,8 @@ function renderSystem(){
     dt+='<button type="button" class="btn" data-act="mapclear">Clear selection</button></div>'}
   else dt+='<p class="empty" style="margin:0">This is every device the app knows about and how they are cabled. Select a box to see its connections port by port.</p>';
   dt+='</div>';
-  h+='<section class="card panel">'+dt+'<div class="scroll"><svg viewBox="0 0 '+W+' '+(H+6)+'" role="group" aria-label="'+esc('Whole system. Feeding or looping through the router: '+m.L.map(function(b){return b.title}).join(', ')+'. Fed by the router: '+m.R.map(function(b){return b.title}).join(', ')+'.')+'" style="display:block;width:100%;min-width:900px;height:auto;font-family:var(--sans)">'+svg+'</svg></div>';
-  h+='<p class="note" style="margin-top:12px">The lines show cabling, not whether a picture is actually present.'+info('map-system','How to read this map',['The router is in the middle. On the left are the sources plugged into it and the devices that take a feed and send one back. On the right is everything it feeds.','Labels on the lines are router port numbers. A grey line marked "not set" is a device whose cabling has not been entered on the Devices page.','A dot shows whether a device is answering. An amber edge means something about it needs a look. Select a box to see its connections port by port.'])+'</p></section>';
+  h+='<section class="card panel">'+dt+'<div class="scroll"><svg viewBox="0 0 '+W+' '+(H+6)+'" role="group" aria-label="'+esc('Whole system. Feeding or looping through the router: '+m.L.map(function(b){return b.title}).join(', ')+'. Fed by the router: '+m.R.map(function(b){return b.title}).join(', ')+'.'+(kids.length?' Displays on the network: '+kids.map(function(b){return b.title}).join(', ')+'.':''))+'" style="display:block;width:100%;min-width:'+(kids.length?1240:900)+'px;height:auto;font-family:var(--sans)">'+svg+'</svg></div>';
+  h+='<p class="note" style="margin-top:12px">The lines show cabling, not whether a picture is actually present.'+info('map-system','How to read this map',['The router is in the middle. On the left are the sources plugged into it and the devices that take a feed and send one back. On the right is everything it feeds. An NDI encoder is one of those, and the displays showing it are drawn one step further right, joined to it by a line: that line is the network, not a cable.','Labels on the lines are router port numbers. A grey line marked "not set" is a device whose cabling has not been entered on the Devices page.','A dot shows whether a device is answering. An amber edge means something about it needs a look. Select a box to see its connections port by port.'])+'</p></section>';
   $('main').innerHTML=h}
 
 function renderMap(){
@@ -1377,7 +1428,7 @@ function renderMap(){
   m.cols.forEach(function(c,i){X[c]=Math.round(i*(W-WD)/(nc-1))});
   if(mapSel&&!m.nodes[mapSel]&&!m.screens.some(function(s){return s.key===mapSel}))mapSel=null;
   var chainSel=m.screens.filter(function(s){return s.key===mapSel})[0],chain=null,chainPl=flowMode==='plumbing';
-  if(chainSel&&chainSel.d!==undefined)chain=chainBoxes(trace(chainSel.d,chainPl),{d:chainSel.d});
+  if(chainSel&&chainSel.d!==undefined)chain=chainBoxes(trace(chainSel.d,chainPl),{d:chainSel.d,ndi:chainSel.ndi});
   else if(chainSel&&m.room&&/^out\d+$/.test(chainSel.key))chain=chainBoxes(roomTrace(m.room,+chainSel.key.slice(3),chainPl),{room:m.room,out:+chainSel.key.slice(3)});
   var any=!!mapSel,lit=m.screens.filter(function(s){return mapSel&&(s.key===mapSel||s.keys.indexOf(mapSel)>=0)});
   if(mapSel)hot[mapSel]=1;
@@ -1695,8 +1746,8 @@ function render(){
   if(simple&&(view!=='overview'&&view!=='floor'||(view==='floor'&&PREFS.hideFloor)))view='overview';
   if(simple&&space!=='all'&&((grp(space)&&grp(space).hidden)||PREFS.hideRooms.indexOf(space)>=0))space='all';
   renderShell();
-  if(simple){if(view==='floor'){renderFloor();$('main').insertAdjacentHTML('afterbegin','<div><button type="button" class="btn lg" data-nav="overview">Back</button></div>')}else renderSimple()}
-  else if(view==='overview')renderOverview();else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='spaces')renderSpaces();else renderDevices();
+  if(simple){if(view==='floor'){renderFloor();$('main').insertAdjacentHTML('afterbegin','<div><button type="button" class="btn lg" data-nav="overview">Back</button></div>')}else{renderSimple();if(space==='all'&&!pinAsk){var nft=$('main').querySelector('.s-foot'),nh=ndiDisplaysHtml(true);if(nh){if(nft&&nft.insertAdjacentHTML)nft.insertAdjacentHTML('beforebegin',nh);else $('main').insertAdjacentHTML('beforeend',nh)}}}}
+  else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='spaces')renderSpaces();else renderDevices();
   renderBar();
   if(fid&&$(fid)){if(typed&&!$(fid).hasAttribute('value')&&$(fid).value==='')$(fid).value=typed;$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
 /* The system reports changes many times a minute during a service, and each one redraws the page. A redraw closes an
@@ -1943,6 +1994,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

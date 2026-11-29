@@ -694,6 +694,17 @@ Under **Magewell sign-in** on the Devices page, enter the user name and password
 
 An encoder's router output is found by itself where one router output is labelled with the encoder's name: `ENC-1` on the router and `ENC-01` on the unit are taken as the same name. Where no output, or more than one, carries the name, open the encoder on the Devices page and set **Fed by router output**. What is set there always wins. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder, and the encoder's router output says what the picture is. Where a decoder shows one of its own saved presets, the app looks up where that preset points and matches that. A match is made on the encoder's NDI name, the name it was given, or its network address. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
 
+**An encoder is a pass-through, not a screen.** The router output that feeds an encoder is carried over the network to every decoder showing it, and those decoders are the displays. So:
+
+- The Overview has a **Displays on the network** list: each decoder, where it is, the picture on it, and the encoder and router output it comes by way of. Volunteers see the same displays under "Screens on the network".
+- Where a space lists an encoder's router output, it is marked "NDI encoder" and the displays showing it are listed beneath.
+- A signal path for that output does not stop at the encoder. It carries on to the display, or says how many displays are showing it.
+- On the **System map**, the encoder's router output is replaced by one row for each display showing it, so a line runs from the source to the screen on the wall. An encoder that no display is showing keeps its row, marked "encoder, no display".
+- In the map's **Whole system** view, each encoder is a box fed by the router, and the displays showing it are drawn one step further right, joined to it by a line. That line is the network, not a cable. Displays showing something that is not one of your encoders are grouped under "Other sources".
+- On the Ports page the output's "Connected" column names the encoder and how many displays show it.
+
+Changing the router output that feeds an encoder changes every display that shows it.
+
 What the app does with the sign-in:
 
 - **It only reads.** It signs in and asks for a unit's summary and, on a decoder, its selected source and its list of saved presets. It never selects a source or changes a setting.
