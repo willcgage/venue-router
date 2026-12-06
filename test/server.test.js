@@ -544,3 +544,26 @@ test('the list of rooms is saved tidied, and everyone is sent it', async t => {
   await new Promise(done => setTimeout(done, 300));
   assert.deepEqual((await app.feed()).prefs.roomNames.slice(0, 2), ['Main hall', 'Rack room']);
 });
+
+test('one router output can be recorded on both inputs of a monitor', async t => {
+  // Nothing answers at this address: the monitor is only a record here
+  const app = await startApp({ mons: [{ id: 'mon-1', place: 'Booth', ip: '127.0.0.1:9', feeds: [] }] });
+  t.after(app.stop);
+  const link = body => app.post('/devices', { action: 'mon-link', id: 'mon-1', ...body });
+  const feeds = () => app.file('venue.json').mons[0].feeds;
+  for (const port of [5, 5, 6]) assert.equal((await link({ op: 'add', port })).status < 300, true);
+  assert.deepEqual(feeds(), [5, 5, 6]);
+  // Taking it off one input leaves the other
+  await link({ op: 'rm', port: 5, idx: 0 });
+  assert.deepEqual(feeds(), [5, 6]);
+  await link({ op: 'add', port: 6 });
+  // With no input named, or one that does not hold that output, the last one on that output goes
+  await link({ op: 'rm', port: 6 });
+  assert.deepEqual(feeds(), [5, 6]);
+  await link({ op: 'rm', port: 6, idx: 0 });
+  assert.deepEqual(feeds(), [5]);
+  // The list has an end
+  for (let i = 0; i < 7; i++) await link({ op: 'add', port: 5 });
+  assert.equal((await link({ op: 'add', port: 5 })).status >= 400, true);
+  assert.equal(feeds().length, 8);
+});

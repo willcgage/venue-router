@@ -372,11 +372,15 @@ function liveKv(r){var a=liveStream(r),b=liveRec(r);return (a?'<div><dt>Stream</
 function liveRows(r){return [['Stream',liveStream(r)],['Recording',liveRec(r)]].filter(function(x){return x[1]}).map(function(x){return '<div class="s-row static">'+(x[1].on?'<i class="s-flag" style="background:var(--bad)" aria-hidden="true"></i>':'')+'<b>'+x[0]+'</b><span>'+esc(x[1].text)+'</span></div>'}).join('')}
 function monName(m){return m.name||m.model||'Monitor'}
 function monInputIndex(m){var x=/(\d+)\s*$/.exec(m.input||'');return x?+x[1]-1:null}
-function monByFeed(o){for(var i=0;i<MONS.length;i++){var k=(MONS[i].feeds||[]).indexOf(o);if(k>=0)return {m:MONS[i],idx:k}}return null}
+/* A monitor with two screens, such as a scope showing two views of one picture, can take the same router output on both
+   of its inputs. all is every input the output feeds; idx is the first of them. */
+function monByFeed(o){for(var i=0;i<MONS.length;i++){var fs=MONS[i].feeds||[],k=fs.indexOf(o);if(k>=0){var all=[];fs.forEach(function(x,n){if(x===o)all.push(n)});return {m:MONS[i],idx:k,all:all}}}return null}
+function monSdi(f){return 'SDI '+f.all.map(function(n){return n+1}).join(' and ')}
+function uniq(a){return a.filter(function(x,i){return a.indexOf(x)===i})}
 function monState(o){
   var f=monByFeed(o);if(!f)return null;var m=f.m,sel=monInputIndex(m);
   if(m.up===false)return {text:monName(m)+' is not answering',cls:'warn',bad:true};
-  if(sel!==null&&sel!==f.idx)return {text:monName(m)+' is switched to '+m.input+', not this feed',cls:'warn',bad:true};
+  if(sel!==null&&f.all.indexOf(sel)<0)return {text:monName(m)+' is switched to '+m.input+', not this feed',cls:'warn',bad:true};
   return {text:'On '+monName(m)+(m.border?', '+m.border.toLowerCase()+' border':''),cls:'ok',bad:false}}
 function monChip(o){var s=monState(o);return s?'<span class="chip '+s.cls+'">'+esc(s.text)+'</span>':''}
 function convByReturn(i){return CONVS.filter(function(c){return (c.returns||[]).indexOf(i)>=0})[0]}
@@ -449,7 +453,7 @@ function plainOut(l){return /^(RTR-OUT-\d+|Output \d+|SW IN \d+)$/.test(l)&&!por
    monitor takes more than one feed. */
 function outName(o){var l=RT.outL[o],own=(NICE&&OUT_NAME[o])||portConn('out',l);if(own)return own;
   var mf=/^(RTR-OUT-\d+|Output \d+)$/.test(l)?monByFeed(o):null;
-  return mf?monName(mf.m)+((mf.m.feeds||[]).length>1?' · SDI '+(mf.idx+1):''):clean(l)}
+  return mf?monName(mf.m)+(uniq(mf.m.feeds||[]).length>1?' · '+monSdi(mf):''):clean(l)}
 function inName(i){return friendly(RT.inL[i])}
 function refName(){return NORMAL?'Normal service':mode==='sandbox'?(role==='volunteer'?'how it was before you started practicing':'the hardware as it was when you opened the sandbox'):'the snapshot'}
 function canEdit(){return mode!=='live'}
@@ -949,7 +953,7 @@ function knownEnd(dev,dir,n){
   if(n<TIE_IN)return 'Switcher in '+(n+1)+' · '+(SW.inL[n+1]||'');
   if((k=deckByFeed(n)))return deckName(k)+' record input';
   c=CONVS.filter(function(x){return (x.feeds||[]).indexOf(n)>=0})[0];if(c)return convName(c)+' input';
-  if((m=monByFeed(n)))return monName(m.m)+' SDI '+(m.idx+1);
+  if((m=monByFeed(n)))return monName(m.m)+' '+monSdi(m);
   r=LINKS.filter(function(l){return l.rtrOut===n})[0];if(r&&PLACES[r.room])return PLACES[r.room]+' switcher';
   if((m=patchOf('out',n)))return patchText(m);
   var ne=ndiOut(n);if(ne)return ndiName(ne)+', an NDI encoder, shown on '+ndiShownOn(ne).length+(ndiShownOn(ne).length===1?' display':' displays');
@@ -1395,7 +1399,7 @@ function chainBoxes(hops,end){
   else{var d=end.d,mon=monByFeed(d),rec=deckByFeed(d),g2=groupOf(d),pjOut=patchOf('out',d);
     if(pjOut)boxes.push(panelBox(pjOut));
     if(rec){var rs=deckState(rec);boxes.push({kind:'end',tag:(rec.place?rec.place+' · ':'')+'Recorder',title:deckName(rec),lines:['Records this feed',deckLine(rec)],warn:rs.cls==='warn'||rs.cls==='bad'})}
-    else if(mon){var ms=monState(d);boxes.push({kind:'end',tag:(mon.m.place?mon.m.place+' · ':'')+'Monitor',title:monName(mon.m),lines:[ms&&ms.bad?ms.text:'Showing this feed on SDI '+(mon.idx+1)],warn:!!(ms&&ms.bad)})}
+    else if(mon){var ms=monState(d);boxes.push({kind:'end',tag:(mon.m.place?mon.m.place+' · ':'')+'Monitor',title:monName(mon.m),lines:[ms&&ms.bad?ms.text:'Showing this feed on '+monSdi(mon)],warn:!!(ms&&ms.bad)})}
     else if(ndiOut(d)){var ne=ndiOut(d),on=ndiShownOn(ne);if(end.ndi)on=on.filter(function(x){return x.id===end.ndi});
       boxes.push({kind:'dev',tag:(ne.place?ne.place+' · ':'')+'NDI encoder',title:ndiName(ne),lines:[ne.ndiName?'Sends as "'+ne.ndiName+'"':'On the network'].concat(drifted(d)?['Its feed differs from '+refName()]:[]),warn:drifted(d)});
       if(on.length===1)boxes.push({kind:'end',tag:(on[0].place?on[0].place+' · ':'')+'Display',title:ndiName(on[0]),lines:['Shows this over the network'],warn:on[0].up===false});
@@ -1455,7 +1459,7 @@ function sysModel(){
     detail:[['From the router','Router outputs 1–'+TIE_IN+' arrive on switcher inputs 1–'+TIE_IN],['Back to the router','Switcher outputs 1–'+TIE_OUT+' arrive on router inputs 1–'+TIE_OUT]]});
   CONVS.forEach(function(cv){var f=cv.feeds||[],r=cv.returns||[],s=convState(cv);
     L.push({key:'sys:'+cv.id,kind:'sw',tag:tagOf(cv.place,'Converter'),title:convName(cv),dot:dot(cv.up!==false),warn:s.cls==='warn'||s.cls==='bad',lines:[convWork(cv),s.text],
-      feed:f.length?'Out '+ranges(f):'',ret:r.length?'In '+ranges(r):'',
+      feed:f.length?'Out '+ranges(uniq(f)):'',ret:r.length?'In '+ranges(r):'',
       detail:[['Fed by router outputs',portNames(RT.outL,f)||'Not set'],['Comes back on router inputs',portNames(RT.inL,r)||'Not set'],['Doing',convWork(cv)]]})});
   DECKS.forEach(function(k){var r=k.returns||[],s=deckState(k);
     L.push({key:'sys:'+k.id,kind:'dev',tag:tagOf(k.place,'Recorder'),title:deckName(k),dot:dot(k.up!==false),warn:s.cls==='warn'||s.cls==='bad',lines:[deckLine(k)],
@@ -1475,7 +1479,7 @@ function sysModel(){
       detail:[['Building feed',lk?'Router output '+portNames(RT.outL,[lk.rtrOut])+(lk.input!==null&&r.inL[lk.input]!==undefined?', arriving on input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'Not set. Set it on the Devices page.']].concat(fed,outs.map(function(t){var p=t.split(': ');return [p[0],'showing '+p.slice(1).join(': ')]}))})});
   MONS.forEach(function(m){var f=m.feeds||[];
     R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:(f.length?firstFew(f.map(function(o,k){return 'SDI '+(k+1)+': '+describe(o).title}),4):[]).concat(m.input?['Switched to '+m.input]:f.length?[]:['Input not reported']),feed:f.length?'Out '+ranges(f):'',
-      detail:[['Fed by router outputs',portNames(RT.outL,f)||'Not set']].concat(f.map(function(o,k){return ['SDI '+(k+1),'Router out '+(o+1)+', showing '+describe(o).title]}),m.input?[['Switched to',m.input]]:[])})});
+      detail:[['Fed by router outputs',portNames(RT.outL,uniq(f))||'Not set']].concat(f.map(function(o,k){return ['SDI '+(k+1),'Router out '+(o+1)+', showing '+describe(o).title]}),m.input?[['Switched to',m.input]]:[])})});
   PANELS.forEach(function(p){var pb=panelSide(p,'out');if(pb)R.push(pb)});
   NDIS.forEach(function(n){var nf=n.kind==='encoder'&&ndiFeed(n);if(nf)outUsed[nf.o]=1});
   var other=[];RT.outL.forEach(function(l,o){if(!outUsed[o]&&!plainOut(l))other.push(o)});
@@ -1704,6 +1708,7 @@ function renderSpaces(){
   var options=(named?'<optgroup label="Named router outputs">'+named+'</optgroup>':'')+(plain?'<optgroup label="Unnamed router outputs">'+plain+'</optgroup>':'');
   var h='<section class="card hero info"><div class="state"><div class="big">Spaces set up the app for everyone</div><p>Volunteers see these names, in this order, with these screens. '+(LIVE?'Changes are saved on the server as you make them.':'This is a snapshot, so changes are saved in this browser only.')+'</p></div></section>';
   if(spErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(spErr)+'</p>';
+  h+='<section class="card panel"><h2>Add a space</h2><div class="field"><input type="text" id="sp-new" placeholder="Chapel" aria-label="Name for the new space" style="min-width:200px"><button type="button" class="btn primary" data-act="sp-new">Add space</button></div><p class="note" style="margin-top:10px">New quick settings are made on a space\'s own page: set the screens how you want them, then save that as a preset.</p></section>';
   GROUPS.forEach(function(g,gi){
     h+='<section class="card panel"><div class="field"><label for="sp-name-'+g.id+'" style="font-weight:500">Name</label><input type="text" id="sp-name-'+g.id+'" data-sp-name="'+g.id+'" value="'+esc(g.name)+'" style="flex:1;min-width:160px;max-width:320px">'+(g.hidden?'<span class="chip warn">Hidden from volunteers</span>':'');
     if(gi>0)h+='<button type="button" class="btn" data-act="sp-up" data-g="'+g.id+'">Move up</button>';
@@ -1718,7 +1723,6 @@ function renderSpaces(){
       g.modes.forEach(function(m,i){h+='<span class="chip tagx">'+esc(m.name)+'<button type="button" class="xbtn" data-act="sp-rmmode" data-g="'+g.id+'" data-i="'+i+'" aria-label="Delete the quick setting '+esc(m.name)+'">×</button></span>'});h+='</div>'}
     h+='<label class="check" style="margin-top:14px"><input type="checkbox" id="sp-vis-'+g.id+'" data-sp-vis="'+g.id+'"'+(g.hidden?'':' checked')+'>Volunteers can see this space</label>';
     h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="sp-ask-'+g.id+'" data-ask="'+g.id+'"'+(g.confirm?' checked':'')+'>Ask before changing these screens</label></section>'});
-  h+='<section class="card panel"><h2>Add a space</h2><div class="field"><input type="text" id="sp-new" placeholder="Chapel" aria-label="Name for the new space" style="min-width:200px"><button type="button" class="btn primary" data-act="sp-new">Add space</button></div><p class="note" style="margin-top:10px">New quick settings are made on a space\'s own page: set the screens how you want them, then save that as a preset.</p></section>';
   h+='<section class="card panel"><h2>What else volunteers can see</h2>';
   ROOMS.forEach(function(r){h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-room-'+esc(r.id)+'" data-pref-room="'+esc(r.id)+'"'+(PREFS.hideRooms.indexOf(r.id)<0?' checked':'')+'>'+esc(r.place)+', which has its own switcher</label>'});
   h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-floor"'+(PREFS.hideFloor?'':' checked')+'>The floor plan</label>';
@@ -1828,7 +1832,7 @@ function devRows(){
       conn:(fd.length?'Router out '+ranges(fd):'Feed not set')+(rt.length?', back on in '+ranges(rt):'')})});
   MONS.forEach(function(m){var mf=m.feeds||[];
     rows.push({id:m.id,role:'Monitor',name:m.name||'',place:m.place,model:m.model||'SmartView',size:(m.input?'on '+m.input:'input not reported')+(m.brightness!=null?', brightness '+m.brightness:'')+(m.border?', '+m.border.toLowerCase()+' border':''),ip:m.ip,up:LIVE?m.up!==false:null,mon:m,unset:!mf.length,
-      conn:mf.length?'Router out '+ranges(mf):'Feed not set'})});
+      conn:mf.length?'Router out '+ranges(uniq(mf))+(mf.length>1&&uniq(mf).length===1?', on '+(mf.length===2?'both':'all '+mf.length)+' inputs':''):'Feed not set'})});
   NDIS.forEach(function(n){rows.push({id:n.id,role:ndiKind(n),name:n.name||n.unit||(n.kind==='encoder'?n.ndiName:'')||'',place:n.place,model:n.model||'Magewell Pro Convert',size:n.signal?'picture '+ndiPicture(n):'picture not reported',ip:n.ip,up:LIVE?n.up!==false:null,ndi:n,conn:n.signIn==='ok'?ndiLines(n)[0]:n.signIn==='failed'?'Sign-in refused':'Status only, not traced'})});
   rows.forEach(function(r){
     r.state=r.up===null?{cls:'',text:'Snapshot'}:!r.up?{cls:'warn',text:'Not answering'}:r.deck?{cls:deckState(r.deck).cls,text:deckLine(r.deck)}:r.conv?{cls:convState(r.conv).cls,text:convState(r.conv).text}:r.ndi?{cls:'ok',text:r.ndi.signal?'Picture '+ndiPicture(r.ndi):'Answering'}:{cls:'ok',text:'Connected'};
@@ -1850,7 +1854,7 @@ function devEditHtml(r){
       h+=line('Fed by another switcher',rfs.length?rfs.map(function(l){var s=ROOMS.filter(function(x){return x.id===l.from})[0];return '<span class="chip tagx">Input '+l.input+' · '+esc(ro.inL[l.input]||'')+', from '+esc(s?s.place+' out '+(l.out+1)+' · '+(s.outL[l.out]||''):'a switcher that is no longer listed')+'<button type="button" class="xbtn" data-act="room-feed" data-op="rm" data-id="'+esc(ro.id)+'" data-port="'+l.input+'" aria-label="Remove the link into input '+l.input+'">×</button></span>'}).join(''):'<span class="empty">nothing yet</span>');
       h+=line('<label for="rf-in-'+esc(ro.id)+'">Add a link: its input</label>','<select id="rf-in-'+esc(ro.id)+'" data-rf="input" data-rfid="'+esc(ro.id)+'"><option value="">Choose an input</option>'+ro.inL.map(function(l,i){return '<option value="'+i+'"'+(rd.input===String(i)?' selected':'')+'>'+i+' · '+esc(l)+'</option>'}).join('')+'</select><label for="rf-from-'+esc(ro.id)+'">comes from</label><select id="rf-from-'+esc(ro.id)+'" data-rf="from" data-rfid="'+esc(ro.id)+'"><option value="">Choose a switcher output</option>'+others.map(function(x){return '<optgroup label="'+esc(x.place)+'">'+x.outL.map(function(l,o){var v=x.id+'|'+o;return '<option value="'+esc(v)+'"'+(rd.from===v?' selected':'')+'>Out '+(o+1)+' · '+esc(l)+'</option>'}).join('')+'</optgroup>'}).join('')+'</select><button type="button" class="btn" data-act="room-feed" data-op="add" data-id="'+esc(ro.id)+'">Add</button><span class="note">For a cable from one room switcher straight into another. A path then carries on through both.</span>')}}
   if(r.mon){var mn=r.mon,mf=mn.feeds||[];
-    h+=line('Fed by router outputs',tags(mf,RT.outL,'data-act="mon-link" data-op="rm" data-id="'+mn.id+'"','router output')+pick('mon-feeds-'+mn.id,RT.outL,mf,'Router output that feeds '+monName(mn))+'<button type="button" class="btn" data-act="mon-link" data-op="add" data-id="'+mn.id+'">Add</button><span class="note">SDI 1 first.</span>')}
+    h+=line('Fed by router outputs',(mf.length?mf.map(function(o,k){return '<span class="chip tagx">SDI '+(k+1)+': '+(o+1)+' · '+esc(clean(RT.outL[o]||''))+'<button type="button" class="xbtn" data-act="mon-link" data-op="rm" data-id="'+mn.id+'" data-port="'+o+'" data-idx="'+k+'" aria-label="Remove router output '+(o+1)+' from SDI '+(k+1)+'">×</button></span>'}).join(''):'<span class="empty">nothing yet</span>')+pick('mon-feeds-'+mn.id,RT.outL,[],'Router output that feeds '+monName(mn))+'<button type="button" class="btn" data-act="mon-link" data-op="add" data-id="'+mn.id+'">Add as SDI '+(mf.length+1)+'</button><span class="note">SDI 1 first. Where one output is cabled to both inputs, add it twice.</span>')}
   if(r.conv){var cv=r.conv,cf=cv.feeds||[],cr=cv.returns||[];
     h+=line('Fed by router outputs',tags(cf,RT.outL,'data-act="conv-link" data-op="rm" data-list="feeds" data-id="'+cv.id+'"','router output')+pick('conv-feeds-'+cv.id,RT.outL,cf,'Router output that feeds '+convName(cv))+'<button type="button" class="btn" data-act="conv-link" data-op="add" data-list="feeds" data-id="'+cv.id+'">Add</button><span class="note">SDI 1 first.</span>');
     h+=line('Comes back on router inputs',tags(cr,RT.inL,'data-act="conv-link" data-op="rm" data-list="returns" data-id="'+cv.id+'"','router input')+pick('conv-returns-'+cv.id,RT.inL,cr,'Router input that '+convName(cv)+' returns on')+'<button type="button" class="btn" data-act="conv-link" data-op="add" data-list="returns" data-id="'+cv.id+'">Add</button>')}
@@ -2108,7 +2112,7 @@ document.addEventListener('click',function(e){
       else{var rdr=roomFeedDraft[rfd.id]||{},rfm=/^(.*)\|(\d+)$/.exec(rdr.from||'');
         if(!rdr.input||!rfm){say('Choose the input, and the switcher output it comes from.','bad');return}
         delete roomFeedDraft[rfd.id];devPost({action:'room-feed',id:rfd.id,input:+rdr.input,from:rfm[1],out:+rfm[2]},'Saved for everyone.')}}
-    else if(a==='mon-link'){var ml=b.dataset,mp=ml.op==='rm'?+ml.port:(function(){var s4=$('mon-feeds-'+ml.id);return s4&&s4.value!==''?+s4.value:null})();if(mp!==null)devPost({action:'mon-link',id:ml.id,op:ml.op,port:mp},'Saved for everyone.')}
+    else if(a==='mon-link'){var ml=b.dataset,mp=ml.op==='rm'?+ml.port:(function(){var s4=$('mon-feeds-'+ml.id);return s4&&s4.value!==''?+s4.value:null})();if(mp!==null)devPost({action:'mon-link',id:ml.id,op:ml.op,port:mp,idx:ml.idx===undefined?undefined:+ml.idx},'Saved for everyone.')}
     else if(a==='conv-link'){var cl=b.dataset,cp=cl.op==='rm'?+cl.port:(function(){var s3=$('conv-'+cl.list+'-'+cl.id);return s3&&s3.value!==''?+s3.value:null})();if(cp!==null)devPost({action:'conv-link',id:cl.id,list:cl.list,op:cl.op,port:cp},'Saved for everyone.')}
     else if(a==='deck-ret-add'){var ds2=$('deck-ret-'+b.dataset.id);if(ds2&&ds2.value!=='')devPost({action:'deck-ret-add',id:b.dataset.id,port:+ds2.value},'Saved for everyone.')}
     else if(a==='deck-ret-rm'){devPost({action:'deck-ret-rm',id:b.dataset.id,port:+b.dataset.port},'Saved for everyone.')}
@@ -2122,7 +2126,9 @@ document.addEventListener('click',function(e){
       if(GROUPS.some(function(x){return x.name.toLowerCase()===nn.toLowerCase()})){spErr='A space is already called "'+nn+'". Try another name.';render();return}
       var base=nn.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,30)||'space',nid=base,k=2;
       while(grp(nid)||ROOMS.some(function(r){return r.id===nid})||nid==='all')nid=base+'-'+(k++);
-      spErr='';GROUPS.push({id:nid,name:nn,dests:[],confirm:true,modes:[]});saveSpaces();render()}
+      spErr='';GROUPS.push({id:nid,name:nn,dests:[],confirm:true,modes:[]});saveSpaces();render();
+      /* The new space goes last in the list, which may be far below the box it was added from: bring it into view */
+      var nsp=$('sp-name-'+nid);if(nsp&&nsp.scrollIntoView)nsp.scrollIntoView({block:'center'})}
     else if(a==='sp-add'){var ag=grp(b.dataset.g),sel=$('sp-add-'+ag.id);if(sel&&sel.value!==''){ag.dests.push(+sel.value);saveSpaces();render()}}
     else if(a==='sp-rm'){var rg2=grp(b.dataset.g);rg2.dests=rg2.dests.filter(function(x){return x!==+b.dataset.d});saveSpaces();render()}
     else if(a==='sp-rmmode'){grp(b.dataset.g).modes.splice(+b.dataset.i,1);saveSpaces();render()}
@@ -2262,6 +2268,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

@@ -681,6 +681,19 @@ test('an output with no name of its own is called after the monitor it feeds', (
   const box = plain(p.sysModel()).R.find(b => b.title === 'SCOPE-A');
   assert.deepEqual(box.lines, ['SDI 1: ' + p.describe(10).title, 'SDI 2: ' + p.describe(11).title]);
   assert.deepEqual(plain(p.sysModel()).R.find(b => b.title === 'VIEW-B').lines, ['SDI 1: ' + p.describe(12).title, 'Switched to SDI 1']);
+  // A scope showing two views of one picture has the same output on both inputs: one name, and either input being
+  // selected counts as showing it
+  const both = { id: 'mon-1', name: 'SCOPE-A', model: 'Scope', place: 'Booth', feeds: [10, 10], input: 'SDI 2', up: true };
+  const q = loadPage({ ...snap, mons: [both] });
+  assert.equal(q.outName(10), 'SCOPE-A');
+  assert.deepEqual(plain(q.monByFeed(10).all), [0, 1]);
+  assert.equal(q.monState(10).bad, false);
+  assert.deepEqual(plain(q.sysModel()).R.find(b => b.title === 'SCOPE-A').lines.slice(0, 2), ['SDI 1: ' + q.describe(10).title, 'SDI 2: ' + q.describe(10).title]);
+  // A second output on a third input still gets told apart
+  const three = loadPage({ ...snap, mons: [{ ...both, feeds: [10, 10, 11], input: 'SDI 3' }] });
+  assert.deepEqual([10, 11].map(o => three.outName(o)), ['SCOPE-A · SDI 1 and 2', 'SCOPE-A · SDI 3']);
+  assert.equal(three.monState(10).bad, true);
+  assert.equal(three.monState(11).bad, false);
   assert.deepEqual(plain(loadPage({ ...snap, mons: [{ id: 'mon-9', name: 'LOOSE', place: '', feeds: [], input: null, up: true }] }).sysModel()).R.find(b => b.title === 'LOOSE').lines, ['Input not reported']);
 });
 

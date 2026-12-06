@@ -943,8 +943,13 @@ async function deviceChange(body) {
     const mn = mons.find(x => x.id === body.id), port = +body.port;
     if (!mn) throw new Error('That monitor is no longer in the list.');
     if (!(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router port.');
-    if (body.op === 'rm') mn.feeds = mn.feeds.filter(x => x !== port);
-    else if (!mn.feeds.includes(port)) mn.feeds.push(port);
+    // One output can be cabled to more than one input of a monitor, so it may be listed more than once. A removal names
+    // the input it is taken from; without that, the last input on that output goes.
+    if (body.op === 'rm') {
+      const at = Number.isInteger(body.idx) && mn.feeds[body.idx] === port ? body.idx : mn.feeds.lastIndexOf(port);
+      if (at >= 0) mn.feeds.splice(at, 1);
+    } else if (mn.feeds.length >= 8) throw new Error('A monitor can have up to 8 inputs recorded.');
+    else mn.feeds.push(port);
     saveMons();
   } else if (body.action === 'remove' && mons.some(x => x.id === body.id)) {
     const mn = mons.find(x => x.id === body.id);

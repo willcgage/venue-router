@@ -708,7 +708,7 @@ A SmartView added on the Devices page is watched over its own protocol (TCP 9992
 - If the monitor is switched to a different input from the one that feed arrives on, the row says so. This catches "the router is right but the monitor is on the wrong input".
 - The Devices page shows each monitor's model, name, selected input, brightness and tally border.
 
-The app needs to know which router outputs feed each monitor, in order with SDI 1 first. This is guessed from the monitor's name: a monitor named `MON-12` matches a router label such as `MON 12`. It can be set on the Devices page when there is no match.
+The app needs to know which router outputs feed each monitor, in order with SDI 1 first. Where one output is cabled to both inputs of a monitor, such as a scope showing two views of the same picture, add that output twice. This is guessed from the monitor's name: a monitor named `MON-12` matches a router label such as `MON 12`. It can be set on the Devices page when there is no match.
 
 A HyperDeck reports nothing unless asked, so for recorders the server sends status questions and a request to be told about changes. It never sends record, play or stop.
 
