@@ -802,3 +802,58 @@ test('filling in a run on the cabling page writes to the port register and the p
   assert.equal(plain(p.panelsNow())[0].jacks[0].patch, null);
   assert.equal(plain(p.panelsNow())[0].jacks[2].patch, null);
 });
+
+test('a place is a room picked from a list and a location inside it, kept as one line of text', () => {
+  const snap = fixture.snapshot(), reg = fixture.ports();
+  reg.rtr.out = { 6: { room: 'Main hall FOH' }, 7: { room: 'Main hall, stage left' }, 8: { room: 'Main hall' }, 9: { room: 'Mainly storage' }, 10: { room: 'Annex B booth' } };
+  const prefs = { hideRooms: [], hideFloor: false, hideGear: false, roomNames: ['Main hall', 'Annex', 'Annex B'] };
+  const p = loadPage({ ...snap, ports: reg, prefs });
+  assert.deepEqual(plain(p.roomList()), ['Annex', 'Annex B', 'Main hall']);
+  assert.deepEqual(plain(p.placeSplit('Main hall FOH')), { room: 'Main hall', loc: 'FOH' });
+  assert.deepEqual(plain(p.placeSplit('main hall, stage left')), { room: 'Main hall', loc: 'stage left' });
+  assert.deepEqual(plain(p.placeSplit('Main hall')), { room: 'Main hall', loc: '' });
+  // A name that only begins with the same letters is not in that room, and the longest room that fits wins
+  assert.deepEqual(plain(p.placeSplit('Mainly storage')), { room: '', loc: 'Mainly storage' });
+  assert.deepEqual(plain(p.placeSplit('Annex B booth')), { room: 'Annex B', loc: 'booth' });
+  assert.deepEqual(plain(p.placeSplit('')), { room: '', loc: '' });
+  assert.equal(p.placeJoin('Main hall', ' FOH '), 'Main hall FOH');
+  assert.equal(p.placeJoin('Main hall', ''), 'Main hall');
+  assert.equal(p.placeJoin('', 'Loading dock'), 'Loading dock');
+  // Locations already in use in a room are offered, and places in no room are listed to be fixed
+  assert.deepEqual(plain(p.roomLocs('Main hall')), ['FOH', 'stage left']);
+  assert.deepEqual(plain(p.placesAdrift()), ['Mainly storage', 'Rack']);
+  assert.match(p.roomsCardHtml(), /2 places in use are not in a room on this list: Mainly storage, Rack\./);
+  // Until a list is saved, one is worked out: the spaces, and places in use that are not a spot inside another place
+  const fresh = loadPage({ ...snap, ports: reg });
+  assert.deepEqual(plain(fresh.roomList()), ['Annex B booth', 'Lobby', 'Main hall', 'Mainly storage', 'Rack']);
+  assert.deepEqual(plain(fresh.placeSplit('Main hall FOH')), { room: 'Main hall', loc: 'FOH' });
+  assert.match(fresh.roomsCardHtml(), /Worked out from the spaces and the places in use/);
+});
+
+test('a room can be placed on the floor plan, and stands for everything recorded in it', () => {
+  const snap = fixture.snapshot(), reg = fixture.ports();
+  reg.rtr.out = { 9: { room: 'Main hall FOH', connected: 'Booth monitor' }, 10: { room: 'Main hall' }, 6: { room: 'Lobby north wall' } };
+  reg.rtr.in = { 8: { room: 'Main hall stage', connected: 'Stage camera' } };
+  const prefs = { hideRooms: [], hideFloor: false, hideGear: false, roomNames: ['Main hall', 'Lobby', 'Rack'] };
+  const panels = [{ id: 'p1', name: 'Video patch A', place: 'Rack', jacks: [{ label: 'A', to: '', patch: null }] }];
+  const mons = [{ id: 'mon-1', name: 'FOH scope', place: 'Main hall FOH', feeds: [], input: null, up: false }];
+  const p = loadPage({ ...snap, ports: reg, prefs, panels, mons });
+  // Rooms are offered for placing, beside the screens and the equipment
+  const rooms = plain(p.floorItems()).filter(i => i.kind === 'room');
+  assert.deepEqual(rooms.map(i => [i.key, i.label]), [['room-lobby', 'Lobby'], ['room-mainhall', 'Main hall'], ['room-rack', 'Rack']]);
+  // What is in a room, by location, with no location last
+  const hall = plain(p.roomContents('Main hall'));
+  assert.deepEqual(hall.map(g => g.loc), ['FOH', 'stage', '']);
+  assert.deepEqual(hall[0].items.map(i => [i.kind, i.label]), [['device', 'FOH scope'], ['screen', 'Booth monitor']]);
+  assert.deepEqual(hall[1].items.map(i => [i.kind, i.label, i.sub]), [['port', 'Stage camera', 'Router in 9']]);
+  assert.equal(hall[2].items[0].sub, 'Router out 11');
+  // The rack holds the core, the recorder and converter, and the patch panel
+  assert.deepEqual(plain(p.roomContents('Rack'))[0].items.map(i => i.label), ['Router', 'Switcher', 'REC-A', 'CONV-A', 'Video patch A']);
+  // A space named after the room puts its screens there; one with a location recorded appears once, under it
+  const lobby = plain(p.roomContents('Lobby'));
+  assert.deepEqual(lobby.map(g => [g.loc, g.items.map(i => i.d)]), [['north wall', [6]], ['', [7, 8]]]);
+  // A device that is not answering shows on the room
+  assert.deepEqual(plain(p.roomState('Main hall')), { n: 4, drift: 0, down: 1 });
+  assert.match(p.roomPanelHtml({ name: 'Main hall', label: 'Main hall' }, ''), /4 things recorded here.*1 not answering.*FOH scope.*Not answering/);
+  assert.match(p.roomPanelHtml({ name: 'Annex', label: 'Annex' }, ''), /Nothing is recorded in this room yet/);
+});

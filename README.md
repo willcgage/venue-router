@@ -557,7 +557,15 @@ The register is saved in `ports.json`. An offline snapshot carries it too, witho
 
 **An output named after its monitor.** A router output whose label is only its own number or plate, such as `RTR-OUT-12`, says nothing about where it goes. When a monitor is recorded as fed by it, the output is shown under the monitor's name everywhere: in its space, on the map and in a signal path. A monitor fed by two outputs, such as a scope with two screens, shows them as "SDI 1" and "SDI 2". What you enter under Connected on the Ports page still comes first, and a label that already says something is left alone.
 
-**Places.** Wherever a place is typed, the places already in use are offered as you type, so the same room is not spelled two ways. A place that differs from one in use only by capitals, spaces or punctuation is put into the spelling already in use. One that is a letter or two away from a place in use is pointed out, in case it is a slip.
+**Rooms and locations.** A place has two parts: the room, and the location inside it. "Main hall" is a room; "FOH" is a location in it. Wherever the app asks where something is (a port, a patch panel, a device, a run on the Cabling page), the room is picked from a list and the location is typed, with the locations already used in that room offered as you type.
+
+The list of rooms is on the **Spaces** page, under **Rooms**. Until you add or remove a room, it is worked out from the spaces and the places already in use. Places that are in no room on the list are named there, so they can be fixed. For a place that fits no room, choose **Not in the list** and type it as before; **Add as a room** puts what you typed on the list.
+
+**Rooms on the floor plan.** In Engineer view, each room on the list can be placed on the floor plan, the same way a screen is: choose Arrange, select the room, and click the plan. A room's pin stands for everything recorded in that room. Select it to see the screens, devices, patch panels and ports there, grouped by location. The pin turns amber when a screen in the room differs from Normal service, and red when a device in it is not answering. A space with the same name as a room puts its screens in that room.
+
+Nothing that was recorded before is changed. A place is still kept as one line of text, the room and then the location, such as "Main hall FOH", and a place that begins with a room's name is shown as being in that room.
+
+**Places.** Wherever a place is typed in full, the places already in use are offered as you type, so the same room is not spelled two ways. A place that differs from one in use only by capitals, spaces or punctuation is put into the spelling already in use. One that is a letter or two away from a place in use is pointed out, in case it is a slip.
 
 **A new label with the wrong plate number.** On the Ports page, a New label that begins with another port's plate marking is flagged "Plate number is for port N", which catches a name copied from the row above.
 

@@ -531,3 +531,16 @@ test('with the check switched off from outside, nothing is asked at all', async 
   assert.deepEqual([u.off, u.latest, u.checked], [true, '', null]);
   assert.equal(JSON.parse((await app.post('/update/check', {})).text).checked, null);
 });
+
+test('the list of rooms is saved tidied, and everyone is sent it', async t => {
+  const app = await startApp();
+  t.after(app.stop);
+  const r = await app.post('/prefs', { hideRooms: [], hideFloor: false, hideGear: false, roomNames: ['  Main   hall ', 'main hall', '', 7, 'Rack room', 'x'.repeat(90)] });
+  assert.equal(r.status, 204);
+  const saved = app.file('prefs.json').roomNames;
+  assert.deepEqual(saved.slice(0, 2), ['Main hall', 'Rack room']);
+  assert.equal(saved.length, 3);
+  assert.equal(saved[2].length, 60);
+  await new Promise(done => setTimeout(done, 300));
+  assert.deepEqual((await app.feed()).prefs.roomNames.slice(0, 2), ['Main hall', 'Rack room']);
+});

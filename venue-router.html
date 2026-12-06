@@ -179,7 +179,7 @@ td.num{font-family:var(--mono);color:var(--ink-3);width:52px}
 .pin b,.pin small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pin b{font-size:12px;font-weight:600}
 .pin small{font-size:11px;color:var(--ink-2)}
-.pin.ok{border-left-color:var(--ok)} .pin.warn{border-left-color:var(--warn);background:var(--warn-soft)} .pin.dev{border-left-color:var(--sw)} .pin.bad{border-left-color:var(--bad);background:var(--bad-soft)}
+.pin.room{border-left-color:var(--brand)} .pin.ok{border-left-color:var(--ok)} .pin.warn{border-left-color:var(--warn);background:var(--warn-soft)} .pin.dev{border-left-color:var(--sw)} .pin.bad{border-left-color:var(--bad);background:var(--bad-soft)}
 .pin.sel{outline:2px solid var(--brand);outline-offset:1px;z-index:2}
 .plan.arr .pin{cursor:grab;touch-action:none}
 .simple .side,.simple .topright{display:none}
@@ -295,8 +295,8 @@ function spaceRoom(){return ROOMS.filter(function(r){return r.id===space})[0]}
 function scopedDests(){var g=grp(space);if(g)return g.dests.slice();if(space!=='all')return [];
   if(role!=='volunteer')return allDests();var a=[];volGroups().forEach(function(x){a=a.concat(x.dests)});return a}
 var history=[],pending=null,toast=null,toastTimer=null,log=[],q='',pq='',named=true,errs={};
-var PREFS={hideRooms:[],hideFloor:false,hideGear:false,noUpdateCheck:false},UPDATE={latest:'',newer:false,url:'',checked:null,error:''};
-function setPrefs(p){PREFS={hideRooms:(p&&Array.isArray(p.hideRooms)?p.hideRooms:[]).slice(),hideFloor:!!(p&&p.hideFloor),hideGear:!!(p&&p.hideGear),noUpdateCheck:!!(p&&p.noUpdateCheck)}}
+var PREFS={hideRooms:[],hideFloor:false,hideGear:false,noUpdateCheck:false,roomNames:[]},UPDATE={latest:'',newer:false,url:'',checked:null,error:''};
+function setPrefs(p){PREFS={hideRooms:(p&&Array.isArray(p.hideRooms)?p.hideRooms:[]).slice(),hideFloor:!!(p&&p.hideFloor),hideGear:!!(p&&p.hideGear),noUpdateCheck:!!(p&&p.noUpdateCheck),roomNames:(p&&Array.isArray(p.roomNames)?p.roomNames:[]).filter(function(x){return typeof x==='string'&&x.trim()})}}
 /* What the page says about a newer version */
 function updateText(){
   if(PREFS.noUpdateCheck)return 'The app is not checking for a newer version.';
@@ -419,6 +419,7 @@ function volGroups(){return GROUPS.filter(function(g){return !g.hidden})}
 function volRooms(){return ROOMS.filter(function(r){return PREFS.hideRooms.indexOf(r.id)<0})}
 function volCanSee(i){
   if(role==='engineer')return true;
+  if(i.kind==='room')return false;
   if(i.kind==='screen'){var gg=groupOf(i.d);return !!gg&&!gg.hidden}
   if(i.room)return PREFS.hideRooms.indexOf(i.room)<0;
   return !PREFS.hideGear}
@@ -1281,7 +1282,7 @@ function cabHtml(){
       if(PORTS.plates[r.dir]&&!r.rack){h+='<div class="field devline"><span class="devk">Wall plate</span><label class="check"><input type="checkbox" id="cb-plate" data-cb-plate="1"'+(d.plate?' checked':'')+'>This port ends at a wall plate</label></div>';
         if(d.plate)h+='<div class="field devline"><label class="devk" for="cb-mark">Plate is marked</label><input type="text" id="cb-mark" data-cb="mark" value="'+esc(d.mark)+'" maxlength="40" placeholder="'+esc(plateRaw(r.dir,r.n))+'" style="max-width:200px"><span class="note">What is printed on the plate.</span></div>'}
       h+='<div class="field devline"><label class="devk" for="cb-connected">'+(r.dir==='in'?'Comes from':'Ends at')+'</label><input type="text" id="cb-connected" data-cb="connected" value="'+esc(d.connected)+'" maxlength="60" placeholder="'+(r.dir==='in'?'Handheld camera':'Confidence monitor')+'" style="max-width:260px"><span class="note">'+(r.endAuto?'The app already knows: '+esc(r.endAuto)+'. Fill this in only to say it differently.':'What is plugged in at the far end.')+'</span></div>';
-      h+='<div class="field devline"><label class="devk" for="cb-room">Where</label><input type="text" id="cb-room" data-cb="room" value="'+esc(d.room)+'" maxlength="60" placeholder="Main hall, stage left" style="max-width:260px"><span class="note">'+(r.whereAuto?'The app already has: '+esc(r.whereAuto)+'.':'Where the far end is. Places already in use are offered as you type.')+'</span></div>';
+      h+='<div class="field devline"><label class="devk" for="cb-room">Where</label><input type="text" id="cb-room" data-cb="room" value="'+esc(d.room)+'" maxlength="60" placeholder="Main hall, stage left" style="max-width:260px"><span class="note">'+(r.whereAuto?'The app already has: '+esc(r.whereAuto)+'.':'Pick the room, then type the location in it, such as FOH or stage left.')+'</span></div>';
       h+='<div class="field devline"><span class="devk"></span><button type="button" class="btn primary" data-act="cab-next">Save and go to the next one</button><button type="button" class="btn" data-act="cab-save">Save</button><button type="button" class="btn" data-act="cab-cancel">Cancel</button></div></td></tr>'}});
   if(!rows.length)h+='<tr><td colspan="8">'+(cabQ.trim()||cabShow!=='all'?'No run matches that.':'The router has not reported its ports yet.')+'</td></tr>';
   h+='</tbody></table></div></section>';
@@ -1614,7 +1615,43 @@ function floorItems(){
   a.push({key:'dev-rtr',label:'Router',kind:'device',up:!LIVE||!conn||!!conn.rtr});
   a.push({key:'dev-sw',label:'Switcher',kind:'device',up:!LIVE||!conn||!!(conn.sw&&conn.mix)});
   ROOMS.forEach(function(r){a.push({key:'dev-'+r.id,label:r.place+' switcher',kind:'device',up:r.up!==false,room:r.id})});
+  /* Each room on the list can be placed too. Its pin stands for everything recorded in that room. */
+  var rk={};roomList().forEach(function(r){var k=roomKey(r);if(k==='room-'||rk[k])return;rk[k]=1;a.push({key:k,label:r,kind:'room',name:r})});
   return a}
+function roomKey(name){return 'room-'+placeKey(name)}
+/* Everything recorded as being in a room, grouped by the location inside it: [{loc, items}]. An item is a screen, a
+   device, a patch panel or a port, and appears once, under the most exact place recorded for it. A space with the
+   same name as the room puts its screens in the room even when their ports have no location recorded. */
+function roomContents(room){
+  var by={},seen={},put=function(place,it){var sp=placeSplit(place);if(sp.room!==room||seen[it.key])return;seen[it.key]=1;(by[sp.loc]=by[sp.loc]||[]).push(it)};
+  put(PLACES.rtr,{key:'dev-rtr',kind:'device',label:'Router',sub:'Router',up:!LIVE||!conn||!!conn.rtr});
+  put(PLACES.sw,{key:'dev-sw',kind:'device',label:'Switcher',sub:'Switcher',up:!LIVE||!conn||!!(conn.sw&&conn.mix)});
+  ROOMS.forEach(function(r){put(r.where||r.place,{key:'dev-'+r.id,kind:'device',label:r.place+' switcher',sub:'Room switcher',up:r.up!==false,room:r.id})});
+  DECKS.forEach(function(k){put(k.place,{key:'dev-'+k.id,kind:'device',label:deckName(k),sub:'Recorder',up:k.up!==false})});
+  CONVS.forEach(function(c){put(c.place,{key:'dev-'+c.id,kind:'device',label:convName(c),sub:'Converter',up:c.up!==false})});
+  MONS.forEach(function(m){put(m.place,{key:'dev-'+m.id,kind:'device',label:monName(m),sub:'Monitor',up:m.up!==false})});
+  NDIS.forEach(function(n){put(n.place,{key:'dev-'+n.id,kind:'device',label:ndiName(n),sub:ndiKind(n),up:n.up!==false})});
+  PANELS.forEach(function(p){put(p.place,{key:'panel-'+p.id,kind:'panel',label:p.name,sub:'Patch panel, '+p.jacks.length+(p.jacks.length===1?' jack':' jacks')})});
+  portDevs().forEach(function(dev){['out','in'].forEach(function(dir){var recs=portStore(dev.key)[dir]||{},labels=dir==='in'?dev.inL:dev.outL;
+    Object.keys(recs).forEach(function(k){var n=+k,rec=recs[k];if(!rec.room||labels[n]===undefined)return;var word=dev.name+(dir==='in'?' in ':' out ')+(dir==='in'?dev.inNo(n):n+1);
+      if(dev.key==='rtr'&&dir==='out')put(rec.room,{key:'d'+n,kind:'screen',d:n,label:outName(n),sub:word});
+      else put(rec.room,{key:dev.key+':'+dir+':'+n,kind:'port',label:rec.connected||clean(labels[n])||word,sub:word})})})});
+  GROUPS.forEach(function(g){if(placeKey(g.name)===placeKey(room))g.dests.forEach(function(d){put(room,{key:'d'+d,kind:'screen',d:d,label:outName(d),sub:'Router out '+(d+1)})})});
+  return Object.keys(by).sort(function(a,b){return (a===''?1:0)-(b===''?1:0)||natCmp(a,b)}).map(function(l){return {loc:l,items:by[l]}})}
+/* How a room is doing: how many things are in it, how many screens differ from normal, how many devices are not answering */
+function roomState(room){var n=0,drift=0,down=0;roomContents(room).forEach(function(g){g.items.forEach(function(i){n++;if(i.kind==='screen'&&drifted(i.d))drift++;if(i.kind==='device'&&!i.up)down++})});return {n:n,drift:drift,down:down}}
+function roomPanelHtml(it,rm){
+  var groups=roomContents(it.name),st=roomState(it.name),h='<h2>'+esc(it.label)+'</h2><div class="field"><span class="chip">'+st.n+(st.n===1?' thing':' things')+' recorded here</span>'+(st.drift?'<span class="chip warn">'+st.drift+(st.drift===1?' screen differs':' screens differ')+' from '+esc(refName())+'</span>':'')+(st.down?'<span class="chip warn">'+st.down+' not answering</span>':'')+rm+'</div>';
+  if(!groups.length)return h+'<p class="empty">Nothing is recorded in this room yet. Choose it as the room wherever the app asks where something is, and it appears here.</p>';
+  groups.forEach(function(g){
+    h+='<h2 style="margin-top:16px;font-size:13px">'+(g.loc?esc(g.loc):'<span class="empty">No location recorded</span>')+'</h2><div class="rows" style="border-top:1px solid var(--line)">';
+    g.items.forEach(function(i){var tags='',sub=i.sub;
+      if(i.kind==='screen'){sub+=' · showing '+describe(i.d).title;tags=(drifted(i.d)?'<span class="chip warn">Differs</span>':'')+'<button type="button" class="btn" data-act="trace" data-d="'+i.d+'">Signal path</button>'}
+      else if(i.kind==='device')tags='<span class="chip '+(i.up?'ok':'warn')+'">'+(i.up?'Connected':'Not answering')+'</span>'+(i.room?'<button type="button" class="btn" data-act="openroom" data-g="'+esc(i.room)+'">Open</button>':'');
+      else if(i.kind==='panel')tags='<button type="button" class="btn" data-nav="panels">Patch panels</button>';
+      h+='<div class="row" style="cursor:default;padding-left:0;padding-right:0"><div class="nm"><b>'+esc(i.label)+'</b><small style="font-family:var(--sans);font-size:12px">'+esc(sub)+'</small></div><div class="tags">'+tags+'</div></div>'});
+    h+='</div>'});
+  return h}
 function savePins(){
   if(LIVE)fetch('floor-pins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(FLOOR.pins)}).catch(function(){say('The layout could not be saved. Try again.','bad')});
   else{try{localStorage.setItem('vr-floor-pins',JSON.stringify(FLOOR.pins))}catch(e){}}}
@@ -1632,6 +1669,7 @@ function renderFloor(){
   h+='<section class="card panel"><div class="plan'+(img?'':' blank')+(arrange?' arr':'')+'" id="plan">'+(img?'<img src="'+esc(img)+'" alt="Plan of the building" draggable="false">':'');
   placed.forEach(function(i){var p=FLOOR.pins[i.key],cls='pin',sub='';
     if(i.kind==='screen'){sub=describe(i.d).title;if(drifted(i.d))cls+=' warn';else if(NORMAL)cls+=' ok'}
+    else if(i.kind==='room'){var rs=roomState(i.name);cls+=' room';sub=rs.down?rs.down+' not answering':rs.drift?rs.drift+(rs.drift===1?' screen differs':' screens differ'):rs.n+(rs.n===1?' thing':' things');if(rs.down)cls+=' bad';else if(rs.drift)cls+=' warn'}
     else{cls+=' dev';sub=i.up?'Connected':'Not answering';if(!i.up)cls+=' bad'}
     if(floorSel===i.key)cls+=' sel';
     h+='<button type="button" class="'+cls+'" data-pin="'+i.key+'" style="left:'+p.x+'%;top:'+p.y+'%"><b>'+esc(i.label)+'</b><small>'+esc(sub)+'</small></button>'});
@@ -1640,11 +1678,12 @@ function renderFloor(){
     var pl=items.filter(function(i){return i.key===placing})[0];
     h+='<p class="note" style="margin-top:12px">'+(pl?'Now click the plan where '+esc(pl.label)+' is.':'Drag a pin to move it. To add one, select it below and then click the plan.')+'</p>';
     if(un.length){h+='<div class="presets" style="margin-top:8px">';un.forEach(function(i){h+='<button type="button" class="btn'+(placing===i.key?' on':'')+'" data-act="place" data-k="'+i.key+'" aria-pressed="'+(placing===i.key)+'">'+esc(i.label)+'</button>'});h+='</div>'}}
-  else h+='<p class="note" style="margin-top:12px">Amber pins differ from '+esc(refName())+'. Purple pins are equipment.</p>';
+  else h+='<p class="note" style="margin-top:12px">Amber pins differ from '+esc(refName())+'. Purple pins are equipment.'+(role==='engineer'?' Blue pins are rooms: select one to see everything recorded in it.':'')+'</p>';
   h+='</section><section class="card panel">';
   var it=items.filter(function(i){return i.key===floorSel})[0],rm=arrange?'<button type="button" class="btn" data-act="unpin">Remove from plan</button>':'';
   if(it&&it.kind==='screen'){var ds=describe(it.d),g=groupOf(it.d);
     h+='<h2>'+esc(it.label)+' is showing '+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field">'+(drifted(it.d)?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+(RT.lock[it.d]?'<span class="chip">Locked</span>':'')+'<button type="button" class="btn" data-act="trace" data-d="'+it.d+'">Signal path</button><button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>'+rm+'</div>'}
+  else if(it&&it.kind==='room')h+=roomPanelHtml(it,rm);
   else if(it){h+='<h2>'+esc(it.label)+'</h2><div class="field"><span class="chip '+(it.up?'ok':'warn')+'">'+(it.up?'Connected':'Not answering')+'</span>'+(it.room?'<button type="button" class="btn" data-act="openroom" data-g="'+it.room+'">Open '+esc(PLACES[it.room])+'</button>':'<button type="button" class="btn" data-nav="devices">Devices</button>')+rm+'</div>'}
   else h+='<p class="empty">Select a pin to see what that screen is showing.</p>';
   h+='</section>';
@@ -1685,6 +1724,7 @@ function renderSpaces(){
   h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-floor"'+(PREFS.hideFloor?'':' checked')+'>The floor plan</label>';
   h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-gear"'+(PREFS.hideGear?'':' checked')+'>The router and switcher on the floor plan</label>';
   h+='<p class="note" style="margin-top:12px">Engineers always see everything. '+(ROOMS.length?'Rooms with their own switcher are named in venue.json on the server.':'')+'</p></section>';
+  h+=roomsCardHtml();
   if(LIVE){h+='<section class="card panel"><h2>Updates'+info('updates','About updates',['Once a day the app asks GitHub, where it is published, whether there is a newer version. It is the only thing the app asks of anything outside the building, and it sends nothing about this venue.','The app never installs anything by itself. On Windows, the Venue Router icon by the clock can fetch the new installer, check it and start it; Windows then asks for permission. On a Mac, download the installer from the release page.','Untick the box to stop the check.'])+'</h2><p class="note" style="margin-bottom:10px">'+esc(updateText())+(UPDATE.checked&&!PREFS.noUpdateCheck?' Last checked '+esc(new Date(UPDATE.checked).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'.':'')+'</p><div class="field"><label class="check"><input type="checkbox" id="pf-update"'+(PREFS.noUpdateCheck?'':' checked')+'>Check once a day for a newer version</label>'+(UPDATE.newer&&UPDATE.url&&!PREFS.noUpdateCheck?'<a class="btn primary" href="'+esc(UPDATE.url)+'" target="_blank" rel="noopener">See version '+esc(UPDATE.latest)+'</a>':'')+(PREFS.noUpdateCheck?'':'<button type="button" class="btn" data-act="update-check">Check now</button>')+'</div></section>'}
   if(LIVE){h+='<section class="card panel"><h2>Protect Engineer view</h2><p class="note" style="margin-bottom:10px">'+(auth.pinSet?'A PIN is set. Engineer view asks for it, and locks again when you switch back to Volunteer.':'No PIN is set, so anyone can open Engineer view and change this setup.')+'</p>';
     h+='<div class="field"><input type="password" id="pin-new" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="4 to 8 digits" aria-label="'+(auth.pinSet?'New PIN':'PIN')+'" style="max-width:170px"><button type="button" class="btn primary" data-act="pin-set">'+(auth.pinSet?'Change PIN':'Set PIN')+'</button>'+(auth.pinSet?'<button type="button" class="btn" data-act="pin-remove">Remove PIN</button>':'')+'</div>';
@@ -1875,6 +1915,7 @@ function render(){
   else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='cabling')renderCabling();else if(view==='spaces')renderSpaces();else renderDevices();
   renderBar();
   placeHelp();
+  placeSplitUi();
   if(fid&&$(fid)){if(typed&&!$(fid).hasAttribute('value')&&$(fid).value==='')$(fid).value=typed;$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
 /* The system reports changes many times a minute during a service, and each one redraws the page. A redraw closes an
    open menu, takes the cursor out of a field, and can swallow a click that is half made. So a redraw that the system
@@ -1913,6 +1954,62 @@ function placeHelp(){var m=$('main');if(!m||!m.querySelectorAll)return;
 function placeTidy(t){if(!t||!t.matches||!t.matches(PLACE_SEL))return;var pm=placeMatch(t.value);if(!pm)return;
   if(pm.same){t.value=pm.same;t.dispatchEvent(new Event('input',{bubbles:true}))}
   else say('"'+t.value.trim()+'" is close to "'+pm.near+'", which is already in use. If it is the same place, choose it from the list.','bad')}
+/* ---------- rooms and locations ---------- */
+/* A place has two levels: the room, and the spot inside it. "Main hall" is a room; "FOH" is a location in it. A place is
+   still kept as one line of text, the room and then the location ("Main hall FOH"), so nothing that reads a place has
+   to change. What tells the two apart is the list of rooms: a place that starts with a room's name is in that room, and
+   the rest of it is the location. Until an engineer saves a list, one is worked out from the spaces and the places in use. */
+/* What is left of a place after a room's name, or null when the place is not in that room */
+function placeCut(v,room){var a=String(v||'').trim(),r=String(room||'').trim();if(!r||a.toLowerCase().indexOf(r.toLowerCase())!==0)return null;
+  var rest=a.slice(r.length);if(rest&&!/^[\s,·:;\-–\/(]/.test(rest))return null;
+  return rest.replace(/^[\s,·:;\-–\/]+/,'').trim()}
+function roomSuggest(){var sure=[],maybe=[],seen={},add=function(list,v){v=String(v||'').trim();var k=placeKey(v);if(v&&k&&!seen[k]){seen[k]=1;list.push(v)}};
+  GROUPS.forEach(function(g){add(sure,g.name)});ROOMS.forEach(function(r){add(sure,r.where||r.place)});placeList().forEach(function(p){add(maybe,p)});
+  var all=sure.concat(maybe);
+  /* A place in use that starts with another one is a spot inside it, not a room of its own */
+  return sure.concat(maybe.filter(function(v){return !all.some(function(o){return o!==v&&placeCut(v,o)!==null})})).sort(natCmp)}
+function roomsSaved(){return PREFS.roomNames.length>0}
+function roomList(){return roomsSaved()?PREFS.roomNames.slice().sort(natCmp):roomSuggest()}
+function placeSplit(v){var a=String(v||'').trim(),best=null;if(!a)return {room:'',loc:''};
+  roomList().forEach(function(r){var rest=placeCut(a,r);if(rest!==null&&(!best||r.length>best.room.length))best={room:r,loc:rest}});
+  return best||{room:'',loc:a}}
+function placeJoin(room,loc){room=String(room||'').trim();loc=String(loc||'').trim();return room&&loc?room+' '+loc:room||loc}
+/* The locations already in use in a room, to offer as someone types */
+function roomLocs(room){var out=[],seen={};if(!room)return out;placeList().forEach(function(p){var c=placeCut(p,room),s=c?placeSplit(p):null;if(s&&s.room===room&&s.loc&&!seen[s.loc]){seen[s.loc]=1;out.push(s.loc)}});return out}
+/* Places in use that are in no room on the list */
+function placesAdrift(){return placeList().filter(function(p){return !placeSplit(p).room})}
+/* Every place field on the page becomes a room to pick and a location to type. The field itself stays, hidden, and is
+   still what is saved: the two controls write the joined place into it, so the code that reads it is unchanged. Choosing
+   "Not in the list" shows the field again for a place that fits no room. */
+var PL_OTHER='\u0001other',placeOther={};
+function placeLocOpts(room){return roomLocs(room).map(function(l){return '<option value="'+esc(l)+'">'}).join('')}
+function placeSplitUi(){var m=$('main');if(!m||!m.querySelectorAll)return;var ins=m.querySelectorAll(PLACE_SEL);if(!ins||!ins.length)return;var rooms=roomList();
+  for(var i=0;i<ins.length;i++){var t=ins[i];if(!t.id||!t.insertAdjacentHTML||t.dataset.plDone)continue;t.dataset.plDone='1';
+    var sp=placeSplit(t.value),other=!!placeOther[t.id]||(!!t.value.trim()&&!sp.room),id=esc(t.id);
+    t.insertAdjacentHTML('beforebegin','<select id="'+id+'-room" data-pl-room="'+id+'" aria-label="Room"><option value="">'+(rooms.length?'Choose a room':'No rooms on the list yet')+'</option>'+rooms.map(function(r){return '<option value="'+esc(r)+'"'+(!other&&sp.room===r?' selected':'')+'>'+esc(r)+'</option>'}).join('')+'<option value="'+PL_OTHER+'"'+(other?' selected':'')+'>Not in the list</option></select>'+
+      '<input type="text" id="'+id+'-loc" data-pl-loc="'+id+'" value="'+esc(other?'':sp.loc)+'" placeholder="Location in the room" aria-label="Location in the room" list="'+id+'-locs" style="max-width:190px"'+(other?' hidden':'')+'><datalist id="'+id+'-locs">'+placeLocOpts(other?'':sp.room)+'</datalist>');
+    t.insertAdjacentHTML('afterend','<button type="button" class="btn" id="'+id+'-add" data-act="room-add-from" data-for="'+id+'"'+(other?'':' hidden')+' title="Put this on the list of rooms">Add as a room</button>');
+    t.hidden=!other}}
+function placePush(o,done){o.dispatchEvent(new Event('input',{bubbles:true}));if(done)o.dispatchEvent(new Event('change',{bubbles:true}))}
+function placePick(sel){var o=$(sel.dataset.plRoom);if(!o)return;var loc=$(o.id+'-loc'),add=$(o.id+'-add'),dl=$(o.id+'-locs'),other=sel.value===PL_OTHER;
+  o.hidden=!other;if(loc)loc.hidden=other;if(add)add.hidden=!other;
+  if(other){placeOther[o.id]=1;if(o.focus)o.focus();return}
+  delete placeOther[o.id];if(dl)dl.innerHTML=placeLocOpts(sel.value);
+  o.value=placeJoin(sel.value,loc?loc.value:'');placePush(o,true)}
+function placeTyped(t,done){var o=$(t.dataset.plLoc),sel=o&&$(o.id+'-room');if(!o||!sel)return;
+  o.value=placeJoin(sel.value===PL_OTHER?'':sel.value,t.value);placePush(o,done);
+  /* Leaving the box may have settled the place on a spelling already in use */
+  if(done){var sp=placeSplit(o.value);if(sp.room===sel.value&&sp.loc!==t.value.trim())t.value=sp.loc}}
+function roomsCardHtml(){
+  var list=roomList(),adrift=placesAdrift(),h='<section class="card panel"><h2>Rooms'+info('rooms','About rooms and locations',['A place has two parts: the room, and the location inside it. "Main hall" is a room. "FOH" is a location in it.','Wherever the app asks where something is, the room is picked from this list and the location is typed. Picking the room means it cannot be spelled two ways.','Until a room is added or removed here, the list is worked out from the spaces and from the places already in use.','Removing a room changes nothing that is recorded. Places in that room are then listed below as not in a room.'])+'</h2>';
+  h+='<p class="note" style="margin-bottom:10px">'+(roomsSaved()?'The rooms a place can be in.':'Worked out from the spaces and the places in use. Add or remove a room to make the list your own.')+'</p>';
+  h+='<div class="field">'+(list.length?list.map(function(r){return '<span class="chip" style="gap:6px">'+esc(r)+'<button type="button" class="linkbtn" data-act="room-rm" data-r="'+esc(r)+'" aria-label="Remove '+esc(r)+' from the list of rooms" title="Remove from the list">×</button></span>'}).join(''):'<span class="empty">No rooms yet.</span>')+'</div>';
+  h+='<div class="field" style="margin-top:10px"><input type="text" id="room-new" placeholder="Main hall" aria-label="Name of a room to add" maxlength="60" style="max-width:240px"><button type="button" class="btn primary" data-act="room-add">Add room</button></div>';
+  if(adrift.length)h+='<p class="note" style="margin-top:12px">'+adrift.length+(adrift.length===1?' place in use is':' places in use are')+' not in a room on this list: '+esc(firstFew(adrift,12).join(', '))+'. Add the room, or open the item and choose its room.</p>';
+  return h+'</section>'}
+function roomAdd(v){v=String(v||'').replace(/\s+/g,' ').trim().slice(0,60);if(!v)return false;var list=roomList();
+  if(list.some(function(r){return placeKey(r)===placeKey(v)})){say('"'+v+'" is already on the list of rooms.','bad');return false}
+  PREFS.roomNames=list.concat([v]);savePrefs();return true}
 function go(v,room){view=v;plateSheet=false;if(v==='room'){roomId=room;pick=null;q='';showAll=false}var h=v==='room'?'room-'+room:v;try{if(location.hash!=='#'+h)location.hash=h}catch(e){}render();window.scrollTo(0,0)}
 
 document.addEventListener('click',function(e){
@@ -1981,6 +2078,9 @@ document.addEventListener('click',function(e){
       sp.jacks[panelEdit.j]=sd.kind==='none'?{label:'',to:'',patch:null,none:true}:skm?{label:(sd.label||'').trim(),to:'',patch:null,rtr:{dir:skm[1],port:+skm[2]}}:{label:(sd.label||'').trim(),to:(sd.to||'').trim(),patch:sm?{dir:sm[1],port:+sm[2]}:null};panelEdit=null;savePanels('Saved for everyone.');render()}
     else if(a==='port-cancel'){portOpen=null;portDraft=null;render()}
     else if(a==='cab-edit'){var ce={dir:b.dataset.dir,n:+b.dataset.n};if(!LIVE)return;if(cabOpen&&cabOpen.dir===ce.dir&&cabOpen.n===ce.n){cabOpen=null;cabDraft=null}else{cabOpen=ce;cabDraft=cabDraftFor(ce.dir,ce.n);portErr=''}render()}
+    else if(a==='room-add'){var rn=$('room-new');if(rn&&roomAdd(rn.value)){rn.value='';render()}}
+    else if(a==='room-rm'){PREFS.roomNames=roomList().filter(function(r){return r!==b.dataset.r});if(!PREFS.roomNames.length)say('The list is empty, so it is worked out from the places in use again.');savePrefs();render()}
+    else if(a==='room-add-from'){var rf=$(b.dataset.for);if(rf&&roomAdd(rf.value)){delete placeOther[rf.id];render()}}
     else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
     else if(a==='cab-save'){cabSave(false)}
     else if(a==='cab-next'){cabSave(true)}
@@ -2073,7 +2173,10 @@ document.addEventListener('click',function(e){
   if((t=e.target.closest('[data-row]'))){showPath(+t.dataset.row)}});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){var ia=document.activeElement;infoClose();if(ia&&ia.classList&&ia.classList.contains('infobtn'))ia.blur()}});
 document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;if(t.matches&&t.matches('[data-dest],[data-row],[data-room],[data-map],text[data-sort]')){e.preventDefault();t.click()}});
-document.addEventListener('change',function(e){var t=e.target;placeTidy(t);
+document.addEventListener('change',function(e){var t=e.target;
+  if(t.dataset.plRoom){placePick(t);return}
+  if(t.dataset.plLoc){placeTyped(t,true);return}
+  placeTidy(t);
   if(t.id==='floor-file'){var f=t.files&&t.files[0];if(!f)return;
     if(['image/png','image/jpeg','image/webp'].indexOf(f.type)<0){floorErr='Use a PNG, JPEG or WebP image.';render();return}
     if(f.size>8*1024*1024){floorErr='That image is over 8 MB. Use a smaller one.';render();return}
@@ -2129,6 +2232,8 @@ document.addEventListener('change',function(e){var t=e.target;placeTidy(t);
   else if(t.id==='path-dest'){traced=+t.value;render()}
   else if(t.id==='hops'){allHops=t.checked;render()}});
 document.addEventListener('input',function(e){var t=e.target;
+  if(t.dataset.plRoom)return;
+  if(t.dataset.plLoc){placeTyped(t,false);return}
   if(t.dataset.pt){if(portDraft)portDraft[t.dataset.pt]=t.value;return}
   if(t.dataset.pd){if(plateDraft)plateDraft[t.dataset.pd]=t.value;return}
   if(t.dataset.pj){if(panelEdit)panelEdit.draft[t.dataset.pj]=t.value;return}
@@ -2157,6 +2262,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

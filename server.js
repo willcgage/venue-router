@@ -561,8 +561,18 @@ function cleanSpaces(raw) {
 
 // What volunteers are allowed to see beyond the spaces themselves.
 const PREFS_FILE = dataFile('prefs.json');
-let prefs = { hideRooms: [], hideFloor: false, hideGear: false, noUpdateCheck: false };
-try { prefs = { ...prefs, ...JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')) }; } catch (e) {}
+// roomNames is the list of rooms in the building that a place is picked from: "Main hall", "Rack room". A place is
+// still kept as one line of text, the room and then the spot inside it; the list is what lets the page tell them apart.
+function cleanRoomNames(raw) {
+  const seen = new Set(), out = [];
+  for (const v of Array.isArray(raw) ? raw : []) {
+    const t = (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60), k = t.toLowerCase();
+    if (t && !seen.has(k) && out.length < 80) { seen.add(k); out.push(t); }
+  }
+  return out;
+}
+let prefs = { hideRooms: [], hideFloor: false, hideGear: false, noUpdateCheck: false, roomNames: [] };
+try { prefs = { ...prefs, ...JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')) }; prefs.roomNames = cleanRoomNames(prefs.roomNames); } catch (e) {}
 
 // Engineer PIN. Only a salted hash is kept, in auth.json. Without a PIN, Engineer view is open to anyone.
 const AUTH_FILE = dataFile('auth.json');
@@ -1227,6 +1237,7 @@ http.createServer((req, res) => {
       prefs = {
         hideRooms: (Array.isArray(raw.hideRooms) ? raw.hideRooms : []).filter(x => typeof x === 'string' && /^[\w-]{1,40}$/.test(x)).slice(0, 50),
         hideFloor: !!raw.hideFloor, hideGear: !!raw.hideGear, noUpdateCheck: !!raw.noUpdateCheck,
+        roomNames: cleanRoomNames(raw.roomNames),
       };
       fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
       if (prefs.noUpdateCheck) update = { latest: '', newer: false, url: '', checked: null, asset: null, error: '' };
