@@ -217,6 +217,7 @@ td.num{font-family:var(--mono);color:var(--ink-3);width:52px}
 .xbtn{border:0;background:none;color:inherit;padding:0;margin-left:6px;min-width:22px;min-height:22px;font-size:15px;line-height:1;border-radius:4px}
 .xbtn:hover{background:var(--line-2)}
 .tagx{padding:3px 4px 3px 10px;font-size:13px}
+.updbar{position:sticky;top:0;z-index:15;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 14px;padding:8px 16px;background:var(--brand);color:var(--on-brand);font-size:13px;font-weight:500} .updbar[hidden]{display:none} .updbar a,.updbar button{color:inherit;font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px;background:none;border:0;padding:0;cursor:pointer} .updbar a:focus-visible,.updbar button:focus-visible{outline:2px solid var(--on-brand);outline-offset:2px}
 .actionbar{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:12px 16px;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px));pointer-events:none;z-index:20}
 .actionbar .in{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;max-width:720px;padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);box-shadow:0 8px 28px rgba(0,0,0,.28)}
 .actionbar .in span{flex:1;min-width:200px;font-weight:500}
@@ -235,6 +236,7 @@ td.num{font-family:var(--mono);color:var(--ink-3);width:52px}
 @media (prefers-reduced-motion:no-preference){ .row,.room,.src,.btn{transition:border-color .12s,background-color .12s} .flowline{animation:flow .7s linear infinite} }
 </style>
 
+<div class="updbar" id="updbar" role="status" hidden></div>
 <div class="shell">
   <aside class="side">
     <div class="brand"><div class="mark"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 4h5l3 8h4M2 12h3M11 4h3"/></svg></div><span>Venue Router</span></div>
@@ -591,6 +593,19 @@ function renderShell(){
   $('health').innerHTML=h;
   $('sidefoot').textContent=(LIVE?(mode==='live'?'Live. Nothing here can change a route. Engineers can rename router ports and switcher inputs on the Ports page.':'Sandbox. Changes are pretend and are discarded when you return to Live.'):'Snapshot. Changes are pretend.')+(VERSION?' Version '+VERSION+'.':'')+(LIVE&&UPDATE.newer&&!PREFS.noUpdateCheck?' Version '+UPDATE.latest+' is available.':'')}
 function pill(n,ok){return '<span class="pill '+(ok?'ok':'bad')+'"><i></i>'+esc(n)+(ok?'':' offline')+'</span>'}
+/* A newer version is said in a banner across the very top of the window in Engineer view, above the menu and the page, not only in the small print and under Spaces. Volunteers
+   are not told: there is nothing they can do about it. Dismissing it is for that version, in this browser. */
+var updSeen='';try{updSeen=localStorage.getItem('vr-update-dismissed')||''}catch(e){}
+/* live and who are given only by the tests; the page itself uses what it is */
+function updateNotice(live,who){return !!((live===undefined?LIVE:live)&&(who||role)==='engineer'&&UPDATE.newer&&UPDATE.latest&&!PREFS.noUpdateCheck&&updSeen!==UPDATE.latest)}
+function updateNoticeHtml(live,who){
+  if(!updateNotice(live,who))return '';
+  var link=String(UPDATE.url||'').indexOf('https://github.com/')===0?'<a href="'+esc(UPDATE.url)+'" target="_blank" rel="noopener">See what is new</a>':'';
+  return '<span>Version '+esc(UPDATE.latest)+' is available; this computer is running '+esc(VERSION)+'. Install it from the Venue Router icon by the clock, not during a service.</span>'+link+'<button type="button" data-act="upd-dismiss">Dismiss</button>'}
+/* The page below is as tall as the window; with the banner above it, it gives up the banner's height, so nothing is pushed off the bottom */
+function fitUpdBar(){var b=$('updbar'),s=document.querySelector('.shell');if(s&&s.style)s.style.minHeight=b.hidden?'':'calc(100% - '+(b.offsetHeight||0)+'px)'}
+function renderUpdBar(){var b=$('updbar'),h=updateNoticeHtml();b.hidden=!h;b.innerHTML=h;fitUpdBar()}
+window.addEventListener('resize',fitUpdBar);
 function renderBar(){
   var b=$('bar');
   if(pending){b.hidden=false;b.innerHTML='<div class="in" role="alertdialog" aria-label="Confirm change"><span>'+esc(pending.text)+'</span><button type="button" class="btn" data-act="no">Cancel</button><button type="button" class="btn primary" data-act="yes">'+esc(pending.yes||'Change it')+'</button></div>'}
@@ -1959,6 +1974,7 @@ function renderDevices(){
   $('main').innerHTML=h}
 function render(){
   if(dragging)return;
+  renderUpdBar();
   var a=document.activeElement,fid=a&&a.id&&$('main').contains(a)?a.id:null,pos=fid&&a.selectionStart!=null?a.selectionStart:null;
   /* A field the page does not keep a copy of would come back empty after a redraw; what was typed is put back */
   var typed=fid&&a.tagName==='INPUT'&&/^(text|password|search)$/.test(a.type)?a.value:'';
@@ -2139,6 +2155,7 @@ document.addEventListener('click',function(e){
     else if(a==='room-rm'){PREFS.roomNames=roomList().filter(function(r){return r!==b.dataset.r});if(!PREFS.roomNames.length)say('The list is empty, so it is worked out from the places in use again.');savePrefs();render()}
     else if(a==='room-add-from'){var rf=$(b.dataset.for);if(rf&&roomAdd(rf.value)){delete placeOther[rf.id];render()}}
     else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
+    else if(a==='upd-dismiss'){updSeen=UPDATE.latest;try{localStorage.setItem('vr-update-dismissed',updSeen)}catch(e4){}render()}
     else if(a==='guide-hide'||a==='guide-show'){guideSet(b.dataset.page,a==='guide-hide');render();var gb=document.querySelector('.guide [data-page="'+b.dataset.page+'"]');if(gb)gb.focus()}
     else if(a==='cab-save'){cabSave(false)}
     else if(a==='cab-next'){cabSave(true)}
@@ -2322,6 +2339,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabFlowHtml:cabFlowHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabFlowHtml:cabFlowHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

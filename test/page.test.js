@@ -909,3 +909,27 @@ test('every setup page opens with a picture of what it records', () => {
   assert.ok(p.guideHtml('ports', 'in').includes('←') && !p.guideHtml('ports', 'in').includes('→'));
   assert.deepEqual(plain(p.guide('ports', 'in')).steps.filter(Array.isArray).map(b => b[0]), ['In', 'Hardware label', 'Plate', 'Connected', 'Location']);
 });
+
+test('a newer version is said at the top of Engineer view, and nowhere a volunteer looks', () => {
+  const snap = fixture.snapshot();
+  snap.version = '1.0.0';
+  snap.update = { latest: '1.1.0', newer: true, url: 'https://github.com/example/app/releases/tag/v1.1.0', checked: null, error: '' };
+  const p = loadPage(snap);
+  // Volunteers are not told
+  assert.equal(p.updateNoticeHtml(true, 'volunteer'), '');
+  // A snapshot file is not the running app, so it has nothing to update
+  assert.equal(p.updateNoticeHtml(false, 'engineer'), '');
+  const h = p.updateNoticeHtml(true, 'engineer');
+  assert.ok(h.includes('Version 1.1.0 is available'));
+  assert.ok(h.includes('this computer is running 1.0.0'));
+  assert.ok(h.includes('href="https://github.com/example/app/releases/tag/v1.1.0"'));
+  assert.match(h, /data-act="upd-dismiss"/);
+  // No newer version, or checking switched off: nothing
+  const none = loadPage({ ...snap, update: { ...snap.update, newer: false } });
+  assert.equal(none.updateNoticeHtml(true, 'engineer'), '');
+  const off = loadPage({ ...snap, prefs: { ...(snap.prefs || {}), noUpdateCheck: true } });
+  assert.equal(off.updateNoticeHtml(true, 'engineer'), '');
+  // An address that is not the project's page is never made into a link
+  const odd = loadPage({ ...snap, update: { ...snap.update, url: 'javascript:alert(1)' } });
+  assert.ok(odd.updateNoticeHtml(true, 'engineer').includes('1.1.0') && !odd.updateNoticeHtml(true, 'engineer').includes('href='));
+});

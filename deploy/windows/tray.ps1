@@ -8,8 +8,9 @@
 
     - the icon is blue while Venue Router is answering, and grey with an amber mark when it is not;
     - a double-click, or "Open Venue Router", opens it in the browser;
-    - "Check for updates" asks Venue Router to ask GitHub whether there is a newer version;
-    - when there is one, "Install version ..." downloads the installer, checks it against the SHA-256 that GitHub
+    - "Check for updates" asks Venue Router to ask GitHub whether there is a newer version, and when there is one
+      offers to install it there and then: Download and install, Not now, or Skip this version;
+    - "Install version ...", or a click on the message that says a version is available, does the same: it downloads the installer, checks it against the SHA-256 that GitHub
       publishes for that file, and starts it. Windows then asks for permission in the usual way.
 
   It never stops, starts or changes Venue Router, and closing it leaves Venue Router running. It talks only to
@@ -70,6 +71,16 @@ function Get-StatusText($State) {
   return $text
 }
 
+# A version someone chose to skip is kept for that person, so the icon stays quiet about it until a later one comes out
+$skipFile = Join-Path $env:LOCALAPPDATA 'Venue Routerskipped-version.txt'
+function Get-Skipped { try { return ([string](Get-Content $skipFile -ErrorAction Stop | Select-Object -First 1)).Trim() } catch { return '' } }
+function Set-Skipped([string]$Version) {
+  try {
+    if ($Version) { [void](New-Item -ItemType Directory -Force -Path (Split-Path $skipFile -Parent)); Set-Content -Path $skipFile -Value $Version -Encoding ASCII }
+    elseif (Test-Path $skipFile) { Remove-Item $skipFile -Force }
+  } catch {}
+}
+
 if ($VerifyFile) { if (Test-FileSha $VerifyFile $VerifySha) { 'match'; exit 0 } else { 'no match'; exit 1 } }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -98,12 +109,39 @@ function New-TrayIcon([bool]$Up, [bool]$Newer) {
   return [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 }
 
+# The one question asked before an update: its buttons say what they do. Returns install, skip or later; closing the
+# window is later. -Build makes the window without showing it, for the self-test.
+function New-UpdateDialog([string]$Latest, [string]$Running) {
+  $f = New-Object System.Windows.Forms.Form
+  $f.Text = 'Venue Router'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+  $f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.ShowInTaskbar = $true; $f.AutoScaleMode = 'Dpi'
+  $f.Font = [System.Drawing.SystemFonts]::MessageBoxFont; $f.ClientSize = New-Object System.Drawing.Size 470, 190; $f.Tag = 'later'
+  $title = New-Object System.Windows.Forms.Label
+  $title.Text = "Version $Latest is available"; $title.Font = New-Object System.Drawing.Font($f.Font.FontFamily, ($f.Font.Size + 3), [System.Drawing.FontStyle]::Bold)
+  $title.SetBounds(16, 14, 438, 28)
+  $body = New-Object System.Windows.Forms.Label
+  $body.Text = "This computer is running $Running.`n`nVenue Router stops for about a minute while it updates, so do not do this during a service. Your setup is kept. Windows will ask for permission to install."
+  $body.SetBounds(16, 46, 438, 84)
+  $mk = { param($text, $x, $w, $tag) $b = New-Object System.Windows.Forms.Button; $b.Text = $text; $b.SetBounds($x, 142, $w, 32); $b.Tag = $tag; $b.add_Click({ $this.FindForm().Tag = $this.Tag; $this.FindForm().Close() }); $b }
+  $go = & $mk 'Download and install' 16 170 'install'
+  $later = & $mk 'Not now' 196 110 'later'
+  $skip = & $mk 'Skip this version' 316 138 'skip'
+  $f.Controls.AddRange(@($title, $body, $go, $later, $skip))
+  $f.AcceptButton = $go; $f.CancelButton = $later
+  return $f
+}
+function Show-UpdateChoice([string]$Latest, [string]$Running) {
+  $f = New-UpdateDialog $Latest $Running
+  [void]$f.ShowDialog(); $choice = [string]$f.Tag; $f.Dispose()
+  return $choice
+}
+
 $base = Get-BaseUrl
 
 if ($SelfTest) {
   $state = Get-State $base
   $icons = @((New-TrayIcon $true $false), (New-TrayIcon $true $true), (New-TrayIcon $false $false))
-  [pscustomobject]@{ base = $base; answering = [bool]$state; status = (Get-StatusText $state); version = $(if ($state) { $state.version } else { '' }); icons = $icons.Count; iconSize = $icons[0].Width } | ConvertTo-Json -Compress
+  [pscustomobject]@{ base = $base; answering = [bool]$state; status = (Get-StatusText $state); version = $(if ($state) { $state.version } else { '' }); icons = $icons.Count; iconSize = $icons[0].Width; dialogButtons = @((New-UpdateDialog '9.9.9' '1.0.0').Controls | Where-Object { $_ -is [System.Windows.Forms.Button] } | ForEach-Object { $_.Text }) } | ConvertTo-Json -Compress
   exit 0
 }
 
@@ -114,6 +152,7 @@ if (-not $made) { exit 0 }
 
 $script:state = $null
 $script:told = ''
+$script:offer = $false
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $head = $menu.Items.Add('Venue Router'); $head.Enabled = $false
@@ -128,19 +167,21 @@ $tray.ContextMenuStrip = $menu
 function Update-Tray {
   $s = $script:state
   $newer = [bool]($s -and $s.newer -and -not $s.off)
+  $skipped = [bool]($newer -and (Get-Skipped) -eq [string]$s.latest)
   $old = $tray.Icon
-  $tray.Icon = New-TrayIcon ([bool]$s) $newer
+  $tray.Icon = New-TrayIcon ([bool]$s) ($newer -and -not $skipped)
   if ($old) { $old.Dispose() }
   $text = Get-StatusText $s
   $head.Text = $text
   $tray.Text = if ($text.Length -gt 63) { $text.Substring(0, 63) } else { $text }
   $check.Enabled = [bool]$s
   $install.Visible = [bool]($newer -and $s.asset -and $s.asset.url -and $s.asset.sha256)
-  if ($install.Visible) { $install.Text = 'Install version ' + $s.latest + '...' }
+  if ($install.Visible) { $install.Text = 'Install version ' + $s.latest + $(if ($skipped) { ' (skipped)...' } else { '...' }) }
   # Say once, when a newer version is first seen
-  if ($newer -and $script:told -ne $s.latest) {
+  if ($newer -and -not $skipped -and $script:told -ne $s.latest) {
     $script:told = $s.latest
-    $tray.ShowBalloonTip(8000, 'Venue Router', 'Version ' + $s.latest + ' is available. Right-click this icon to install it.', [System.Windows.Forms.ToolTipIcon]::Info)
+    $script:offer = $true
+    $tray.ShowBalloonTip(8000, 'Venue Router', 'Version ' + $s.latest + ' is available. ' + $(if ($install.Visible) { 'Click here to install it.' } else { 'Open Venue Router to see where to get it.' }), [System.Windows.Forms.ToolTipIcon]::Info)
   }
 }
 
@@ -154,10 +195,12 @@ function Install-Update {
   $a = $s.asset
   # Only ever this project's own release files, over a secure connection
   if (-not ([string]$a.url).StartsWith($releases) -or [string]$a.name -notmatch '^VenueRouter-[\d.]+-windows-x64-setup\.exe$') { Show-Note 'The update is not where it should be, so it was not downloaded.' 'Warning'; return }
-  $ask = [System.Windows.Forms.MessageBox]::Show("Download and install Venue Router $($s.latest)?`n`nVenue Router stops for about a minute while it updates, so do not do this during a service. Your setup is kept.`n`nWindows will ask for permission to install.", 'Venue Router', 'YesNo', 'Question')
-  if ($ask -ne 'Yes') { return }
+  $choice = Show-UpdateChoice ([string]$s.latest) ([string]$s.version)
+  if ($choice -eq 'skip') { Set-Skipped ([string]$s.latest); $script:offer = $false; Update-Tray; return }
+  if ($choice -ne 'install') { return }
   $file = Join-Path $env:TEMP ([string]$a.name)
   try {
+    $script:offer = $false
     $tray.ShowBalloonTip(5000, 'Venue Router', 'Downloading version ' + $s.latest + '...', [System.Windows.Forms.ToolTipIcon]::Info)
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     if (Test-Path $file) { Remove-Item $file -Force }
@@ -186,11 +229,15 @@ $check.add_Click({
   Update-Tray
   if (-not $s) { Show-Note 'Venue Router is not answering, so it could not check.' 'Warning' }
   elseif ($s.off) { Show-Note 'Checking for updates is switched off. An engineer can switch it on in Venue Router, under Spaces.' }
-  elseif ($s.newer) { Show-Note ('Version ' + $s.latest + ' is available. This computer is running ' + $s.version + '. Right-click the icon and choose Install to update.') }
+  elseif ($s.newer -and $install.Visible) { Install-Update }
+  elseif ($s.newer) { Show-Note ('Version ' + $s.latest + ' is available. This computer is running ' + $s.version + '. It cannot be installed from here: open Venue Router to see where to get it.') }
   elseif ($s.error -and -not $s.latest) { Show-Note ('The check did not work: ' + $s.error) 'Warning' }
   else { Show-Note ('This is the latest version, ' + $s.version + '.') }
 })
 $install.add_Click({ Install-Update })
+# The message that says a version is available is itself the way to install it
+# Only that message: a click on the one that says a download has started does nothing
+$tray.add_BalloonTipClicked({ if ($script:offer -and $install.Visible) { $script:offer = $false; Install-Update } })
 $quit.add_Click({ $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 
 $timer = New-Object System.Windows.Forms.Timer

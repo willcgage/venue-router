@@ -213,10 +213,17 @@ Once a day, and shortly after it starts, the app asks GitHub whether there is a 
 
 When there is a newer version:
 
-- the Engineer menu and the Updates card under Spaces say so, with a link to the release;
+- a banner across the very top of the window in Engineer view says so, with a link to the release. **Dismiss** puts it away for that version, in that browser. Volunteers are not shown it;
+- the small print under the Engineer menu and the Updates card under Spaces say so too, whether or not the banner was dismissed;
 - on Windows the icon by the clock shows a notice, and its menu gains **Install version …**.
 
-**Install version …** downloads the Windows installer from this project's releases, compares its SHA-256 with the one GitHub publishes for that file, and starts it. Windows then asks for permission in the usual way. If the file does not match, it is deleted and nothing is installed. Your setup is kept, as with any update. Venue Router stops for about a minute while it updates, so do not do it during a service.
+There are three ways to start the update from the icon: click the notice, choose **Check for updates** (which offers the install as soon as it finds a newer version), or choose **Install version …**. Each asks one question before anything is downloaded, with three answers:
+
+- **Download and install** does the update now.
+- **Not now** closes the question. The icon keeps its amber mark.
+- **Skip this version** stops the icon mentioning that version: no amber mark and no notice until a later version comes out. The menu still offers it, marked "(skipped)", and **Check for updates** still finds it. This is remembered for the person signed in to Windows.
+
+Installing downloads the Windows installer from this project's releases, compares its SHA-256 with the one GitHub publishes for that file, and starts it. Windows then asks for permission in the usual way. If the file does not match, it is deleted and nothing is installed. Your setup is kept, as with any update. Venue Router stops for about a minute while it updates, so do not do it during a service.
 
 The app never installs anything by itself, and nothing is installed without someone at the computer agreeing to it. On a Mac, download the new installer from the release page and run it.
 
