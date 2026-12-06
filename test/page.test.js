@@ -657,3 +657,59 @@ test('both maps run on past an encoder to the displays showing it', () => {
   const none = plain(loadPage(fixture.snapshot()).sysModel());
   assert.ok(!none.R.some(b => /^sys:ndi/.test(b.key) || b.kids));
 });
+
+test('an output with no name of its own is called after the monitor it feeds', () => {
+  const snap = fixture.snapshot();
+  snap.rtr.outL[10] = 'RTR-OUT-11'; snap.rtr.outL[11] = 'RTR-OUT-12'; snap.rtr.outL[12] = 'RTR-OUT-13'; snap.rtr.outL[13] = 'Booth TV';
+  snap.mons = [
+    { id: 'mon-1', name: 'SCOPE-A', model: 'Scope', place: 'Booth', feeds: [10, 11], input: null, up: true },
+    { id: 'mon-2', name: 'VIEW-B', model: 'View', place: 'Booth', feeds: [12], input: 'SDI 1', up: true },
+    { id: 'mon-3', name: 'VIEW-C', model: 'View', place: 'Booth', feeds: [13], input: 'SDI 1', up: true },
+  ];
+  snap.spaces = [{ id: 'booth', name: 'Booth', dests: [10, 11, 12, 13], confirm: false, hidden: false, modes: [] }];
+  const p = loadPage(snap);
+  // Two feeds to one monitor are told apart by its input; one feed needs no more than the monitor's name
+  assert.deepEqual([10, 11, 12, 13].map(o => p.outName(o)), ['SCOPE-A · SDI 1', 'SCOPE-A · SDI 2', 'VIEW-B', 'Booth TV']);
+  assert.deepEqual(plain(p.mapModel().screens).map(r => r.label), ['SCOPE-A · SDI 1', 'SCOPE-A · SDI 2', 'VIEW-B', 'Booth TV']);
+  // What you record as connected still comes first
+  const reg = fixture.ports(); reg.rtr.out[10] = { connected: 'Left scope' };
+  assert.equal(loadPage({ ...snap, ports: reg }).outName(10), 'Left scope');
+  // With no monitor recorded, the name is what it was
+  assert.equal(loadPage({ ...snap, mons: [] }).outName(10), 'RTR-OUT-11');
+
+  // The whole-system box says what is on each input
+  const box = plain(p.sysModel()).R.find(b => b.title === 'SCOPE-A');
+  assert.deepEqual(box.lines, ['SDI 1: ' + p.describe(10).title, 'SDI 2: ' + p.describe(11).title]);
+  assert.deepEqual(plain(p.sysModel()).R.find(b => b.title === 'VIEW-B').lines, ['SDI 1: ' + p.describe(12).title, 'Switched to SDI 1']);
+  assert.deepEqual(plain(loadPage({ ...snap, mons: [{ id: 'mon-9', name: 'LOOSE', place: '', feeds: [], input: null, up: true }] }).sysModel()).R.find(b => b.title === 'LOOSE').lines, ['Input not reported']);
+});
+
+test('places already in use are offered, and a near miss or a wrong plate number is caught', () => {
+  const snap = fixture.snapshot();
+  snap.mons = [{ id: 'mon-1', name: 'M', place: 'Main Hall', feeds: [], input: null, up: true }];
+  snap.ndis = [{ id: 'ndi-1', place: 'Front Desk', name: '', up: true }];
+  const reg = fixture.ports();
+  reg.plates.outOn = '10-16';
+  reg.rtr.out[10] = { room: 'Main Hall Booth', want: 'RTR-OUT-11 Left scope' };
+  reg.rtr.out[11] = { room: 'Main Hall Booth', want: 'RTR-OUT-11 Right scope' };   // typed with the wrong port's plate
+  reg.rtr.out[12] = { room: '', want: 'Side screen' };
+  const p = loadPage({ ...snap, ports: reg, panels: [{ id: 'a', name: 'P', place: 'Rack', jacks: [] }] });
+
+  assert.deepEqual(plain(p.placeList()), ['Front Desk', 'Main Hall', 'Main Hall Booth', 'Rack']);
+  assert.equal(p.placeMatch('Main Hall'), null, 'already spelled as in use');
+  assert.deepEqual(plain(p.placeMatch('main  hall')), { same: 'Main Hall' });
+  assert.deepEqual(plain(p.placeMatch('Front-Desk')), { same: 'Front Desk' });
+  assert.deepEqual(plain(p.placeMatch('Mian Hall')), { near: 'Main Hall' });
+  assert.deepEqual(plain(p.placeMatch('Front Desks')), { near: 'Front Desk' });
+  assert.equal(p.placeMatch('Balcony'), null, 'a new place is simply new');
+  assert.equal(p.placeMatch('Rock'), null, 'short names are not second-guessed');
+
+  assert.equal(p.plateNoIn('out', 'RTR-OUT-11 Left scope'), 11);
+  assert.equal(p.plateNoIn('out', 'rtr-out-011'), 11);
+  assert.equal(p.plateNoIn('out', 'Side screen'), null);
+  assert.equal(p.plateNoIn('out', 'RTR-OUT-112'), 112);
+  const rows = p.portRows('rtr', 'out');
+  assert.ok(!plain(row(rows, 11).checks).some(c => /Plate number/.test(c)));
+  assert.ok(plain(row(rows, 12).checks).includes('Plate number is for port 11'));
+  assert.ok(!plain(row(rows, 13).checks).some(c => /Plate number/.test(c)));
+});

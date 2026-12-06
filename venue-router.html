@@ -435,7 +435,12 @@ function friendly(l){var pc=portConn('in',l);if(pc)return pc;if(!NICE)return cle
 function portConn(dir,l){var m=dir==='in'?/^(?:RTR-IN-|Input )(\d+)$/.exec(l):/^(?:RTR-OUT-|Output |SW IN )(\d+)$/.exec(l),r=m&&PORTS.rtr[dir][+m[1]-1];return r&&r.connected?r.connected:''}
 function plainIn(l){return /^(RTR-IN-\d+|Input \d+)$/.test(l)&&!portConn('in',l)}
 function plainOut(l){return /^(RTR-OUT-\d+|Output \d+|SW IN \d+)$/.test(l)&&!portConn('out',l)}
-function outName(o){return (NICE&&OUT_NAME[o])||portConn('out',RT.outL[o])||clean(RT.outL[o])}
+/* What an output is called. A label that is only the port's own number or plate says nothing about where it goes, so
+   when a monitor is recorded on it the output is called after the monitor, and after which of its inputs when the
+   monitor takes more than one feed. */
+function outName(o){var l=RT.outL[o],own=(NICE&&OUT_NAME[o])||portConn('out',l);if(own)return own;
+  var mf=/^(RTR-OUT-\d+|Output \d+)$/.test(l)?monByFeed(o):null;
+  return mf?monName(mf.m)+((mf.m.feeds||[]).length>1?' · SDI '+(mf.idx+1):''):clean(l)}
 function inName(i){return friendly(RT.inL[i])}
 function refName(){return NORMAL?'Normal service':mode==='sandbox'?(role==='volunteer'?'how it was before you started practicing':'the hardware as it was when you opened the sandbox'):'the snapshot'}
 function canEdit(){return mode!=='live'}
@@ -966,6 +971,10 @@ function proposedLabel(dir,n,l,rec){
   /* A plate with its own marking often is the description: "MON1" on the wall, "MON 1" on the router. Say it once. */
   var np=normName(p).replace(/ /g,''),nd=normName(d).replace(/ /g,'');
   return !d||nd===np?p:nd.indexOf(np)===0?d:p+' '+d}
+/* The port number a name claims, when the name starts with a plate marking in the venue's pattern: "RTR-OUT-12 Side screen"
+   claims output 12. Null when the name does not start with one. */
+function plateNoIn(dir,text){var pat=PORTS.plates[dir];if(!pat||pat.indexOf('{n}')<0)return null;
+  var m=new RegExp('^'+pat.replace(/[.*+?^$()|[\]\\]/g,'\\$&').replace('\\{n\\}','0*(\\d+)').replace('{n}','0*(\\d+)')+'(?!\\d)','i').exec(String(text).trim());return m?+m[1]:null}
 function portRows(devKey,dir){
   var dev=portDevOf(devKey),isR=dev.key==='rtr',labels=dir==='in'?dev.inL:dev.outL,fed={},recs=portStore(dev.key)[dir]||{},rows=[],seen={};
   if(dir==='in')dev.route.forEach(function(i){fed[i]=(fed[i]||0)+1});
@@ -978,6 +987,7 @@ function portRows(devKey,dir){
   rows.forEach(function(r){
     if(r.target&&r.target!==r.l)r.checks.push('Rename');
     if(r.target&&seen[r.target.toLowerCase()]>1)r.checks.push('Name used twice');
+    if(isR&&r.want){var pno=plateNoIn(r.dir,r.want);if(pno!==null&&pno!==r.n+1)r.checks.push('Plate number is for port '+pno)}
     if(!isR&&r.want.length>20)r.checks.push('Over 20 characters')});
   return rows}
 function renameCount(){return portRows('rtr','in').concat(portRows('rtr','out')).filter(function(r){return r.checks.indexOf('Rename')>=0}).length}
@@ -1349,8 +1359,8 @@ function sysModel(){
       feed:lk?'Out '+(lk.rtrOut+1):'',
       detail:[['Building feed',lk?'Router output '+portNames(RT.outL,[lk.rtrOut])+(lk.input!==null&&r.inL[lk.input]!==undefined?', arriving on input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'Not set. Set it on the Devices page.']].concat(fed,outs.map(function(t){var p=t.split(': ');return [p[0],'showing '+p.slice(1).join(': ')]}))})});
   MONS.forEach(function(m){var f=m.feeds||[];
-    R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:[m.input?'Showing '+m.input:'Input not reported'],feed:f.length?'Out '+ranges(f):'',
-      detail:[['Fed by router outputs',portNames(RT.outL,f)||'Not set']]})});
+    R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:(f.length?firstFew(f.map(function(o,k){return 'SDI '+(k+1)+': '+describe(o).title}),4):[]).concat(m.input?['Switched to '+m.input]:f.length?[]:['Input not reported']),feed:f.length?'Out '+ranges(f):'',
+      detail:[['Fed by router outputs',portNames(RT.outL,f)||'Not set']].concat(f.map(function(o,k){return ['SDI '+(k+1),'Router out '+(o+1)+', showing '+describe(o).title]}),m.input?[['Switched to',m.input]]:[])})});
   PANELS.forEach(function(p){var pb=panelSide(p,'out');if(pb)R.push(pb)});
   NDIS.forEach(function(n){var nf=n.kind==='encoder'&&ndiFeed(n);if(nf)outUsed[nf.o]=1});
   var other=[];RT.outL.forEach(function(l,o){if(!outUsed[o]&&!plainOut(l))other.push(o)});
@@ -1749,6 +1759,7 @@ function render(){
   if(simple){if(view==='floor'){renderFloor();$('main').insertAdjacentHTML('afterbegin','<div><button type="button" class="btn lg" data-nav="overview">Back</button></div>')}else{renderSimple();if(space==='all'&&!pinAsk){var nft=$('main').querySelector('.s-foot'),nh=ndiDisplaysHtml(true);if(nh){if(nft&&nft.insertAdjacentHTML)nft.insertAdjacentHTML('beforebegin',nh);else $('main').insertAdjacentHTML('beforeend',nh)}}}}
   else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='spaces')renderSpaces();else renderDevices();
   renderBar();
+  placeHelp();
   if(fid&&$(fid)){if(typed&&!$(fid).hasAttribute('value')&&$(fid).value==='')$(fid).value=typed;$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
 /* The system reports changes many times a minute during a service, and each one redraws the page. A redraw closes an
    open menu, takes the cursor out of a field, and can swallow a click that is half made. So a redraw that the system
@@ -1762,6 +1773,31 @@ document.addEventListener('pointerdown',function(){pointerHeld=true},true);
 function inUse(){if(pointerHeld&&Date.now()-lastTouch<5000)return true;var a=document.activeElement;
   return !!a&&!!a.tagName&&$('main').contains(a)&&(a.tagName==='SELECT'||a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&!/^(checkbox|radio|button|submit|file)$/.test(a.type)))&&Date.now()-lastTouch<30000}
 function liveRender(){clearTimeout(holdTimer);if(inUse()){renderShell();holdTimer=setTimeout(liveRender,pointerHeld?250:1500);return}render()}
+/* A place typed two ways is two places to the app. Every place already in use is offered wherever one is typed. A
+   place that differs from one in use only by capitals, spaces or punctuation is put into the spelling already in use,
+   and one that is a letter or two away is pointed out. */
+var PLACE_SEL='[data-dev-place],[data-pm="place"],[data-pn="place"],[data-pt="room"],[data-devf="place"],[data-devf^="p:"]';
+function placeList(){var seen={},out=[],add=function(v){v=String(v||'').trim();if(v&&!seen[v]){seen[v]=1;out.push(v)}};
+  ['rtr','sw'].forEach(function(k){add(PLACES[k])});ROOMS.forEach(function(r){add(r.where||r.place)});
+  DECKS.concat(CONVS,MONS,NDIS).forEach(function(x){add(x.place)});PANELS.forEach(function(p){add(p.place)});
+  var regs=[PORTS.rtr,PORTS.sw];Object.keys(PORTS.rooms||{}).forEach(function(k){regs.push(PORTS.rooms[k])});
+  regs.forEach(function(d){['in','out'].forEach(function(dir){var m=(d&&d[dir])||{};Object.keys(m).forEach(function(k){add(m[k].room)})})});
+  return out.sort(natCmp)}
+function placeKey(v){return String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,'')}
+function editGap(a,b){var prev=[],i,j;for(j=0;j<=b.length;j++)prev[j]=j;for(i=1;i<=a.length;i++){var cur=[i];for(j=1;j<=b.length;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));prev=cur}return prev[b.length]}
+/* {same: the spelling in use} or {near: a place a letter or two away} or null */
+function placeMatch(v){var k=placeKey(v),list=placeList(),i;if(!k)return null;
+  for(i=0;i<list.length;i++)if(list[i]===String(v).trim())return null;
+  for(i=0;i<list.length;i++)if(placeKey(list[i])===k)return {same:list[i]};
+  if(k.length>=5)for(i=0;i<list.length;i++){var q=placeKey(list[i]);if(Math.abs(q.length-k.length)<=2&&editGap(q,k)<=2)return {near:list[i]}}
+  return null}
+function placeHelp(){var m=$('main');if(!m||!m.querySelectorAll)return;
+  var ins=m.querySelectorAll(PLACE_SEL);if(!ins||!ins.length)return;
+  for(var i=0;i<ins.length;i++)ins[i].setAttribute('list','places-list');
+  m.insertAdjacentHTML('beforeend','<datalist id="places-list">'+placeList().map(function(p){return '<option value="'+esc(p)+'">'}).join('')+'</datalist>')}
+function placeTidy(t){if(!t||!t.matches||!t.matches(PLACE_SEL))return;var pm=placeMatch(t.value);if(!pm)return;
+  if(pm.same){t.value=pm.same;t.dispatchEvent(new Event('input',{bubbles:true}))}
+  else say('"'+t.value.trim()+'" is close to "'+pm.near+'", which is already in use. If it is the same place, choose it from the list.','bad')}
 function go(v,room){view=v;plateSheet=false;if(v==='room'){roomId=room;pick=null;q='';showAll=false}var h=v==='room'?'room-'+room:v;try{if(location.hash!=='#'+h)location.hash=h}catch(e){}render();window.scrollTo(0,0)}
 
 document.addEventListener('click',function(e){
@@ -1916,7 +1952,7 @@ document.addEventListener('click',function(e){
   if((t=e.target.closest('[data-row]'))){showPath(+t.dataset.row)}});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){var ia=document.activeElement;infoClose();if(ia&&ia.classList&&ia.classList.contains('infobtn'))ia.blur()}});
 document.addEventListener('keydown',function(e){if(e.key!=='Enter'&&e.key!==' ')return;var t=e.target;if(t.matches&&t.matches('[data-dest],[data-row],[data-room],[data-map],text[data-sort]')){e.preventDefault();t.click()}});
-document.addEventListener('change',function(e){var t=e.target;
+document.addEventListener('change',function(e){var t=e.target;placeTidy(t);
   if(t.id==='floor-file'){var f=t.files&&t.files[0];if(!f)return;
     if(['image/png','image/jpeg','image/webp'].indexOf(f.type)<0){floorErr='Use a PNG, JPEG or WebP image.';render();return}
     if(f.size>8*1024*1024){floorErr='That image is over 8 MB. Use a smaller one.';render();return}
@@ -1994,6 +2030,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

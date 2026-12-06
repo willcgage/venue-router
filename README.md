@@ -527,6 +527,14 @@ Room switchers cannot be renamed from the app. Their names are checked here and 
 
 The register is saved in `ports.json`. An offline snapshot carries it too, without the notes.
 
+### Names and places that fill themselves in
+
+**An output named after its monitor.** A router output whose label is only its own number or plate, such as `RTR-OUT-12`, says nothing about where it goes. When a monitor is recorded as fed by it, the output is shown under the monitor's name everywhere: in its space, on the map and in a signal path. A monitor fed by two outputs, such as a scope with two screens, shows them as "SDI 1" and "SDI 2". What you enter under Connected on the Ports page still comes first, and a label that already says something is left alone.
+
+**Places.** Wherever a place is typed, the places already in use are offered as you type, so the same room is not spelled two ways. A place that differs from one in use only by capitals, spaces or punctuation is put into the spelling already in use. One that is a letter or two away from a place in use is pointed out, in case it is a slip.
+
+**A new label with the wrong plate number.** On the Ports page, a New label that begins with another port's plate marking is flagged "Plate number is for port N", which catches a name copied from the row above.
+
 ### Patch panels
 
 A patch panel is the row of jacks in a rack where the cables from wall plates meet the router. A short cable from a jack to a router port decides where that port really goes, and nothing in the system can see it. The **Patch panels** page in the Engineer menu is where it is written down.
