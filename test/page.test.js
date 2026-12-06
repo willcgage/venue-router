@@ -870,3 +870,42 @@ test('a room can be placed on the floor plan, and stands for everything recorded
   assert.match(p.roomPanelHtml({ name: 'Main hall', label: 'Main hall' }, ''), /4 things recorded here.*1 not answering.*FOH scope.*Not answering/);
   assert.match(p.roomPanelHtml({ name: 'Annex', label: 'Annex' }, ''), /Nothing is recorded in this room yet/);
 });
+
+test('the Cabling page draws the run in the direction the signal travels', () => {
+  const p = loadPage(fixture.snapshot());
+  const out = p.cabFlowHtml('out'), inp = p.cabFlowHtml('in');
+  const steps = h => [...h.matchAll(/<b>([^<]+)<\/b>/g)].map(m => m[1]);
+  assert.deepEqual(steps(out), ['Router output', 'Rack panel', 'Wall plate or far end', 'Ends at', 'Where']);
+  assert.deepEqual(steps(inp), ['Router input', 'Rack panel', 'Wall plate or far end', 'Comes from', 'Where']);
+  // Away from the router on outputs, toward it on inputs; and a description for anyone who cannot see the picture
+  assert.ok(out.includes('→') && !out.includes('←'));
+  assert.ok(inp.includes('←') && !inp.includes('→'));
+  assert.match(out, /role="img" aria-label="The signal leaves the router output/);
+  assert.match(inp, /role="img" aria-label="The signal comes from the equipment/);
+});
+
+test('every setup page opens with a picture of what it records', () => {
+  const p = loadPage(fixture.snapshot());
+  for (const page of ['cabling', 'ports', 'panels', 'devices', 'spaces', 'floor']) {
+    const g = plain(p.guide(page)), h = p.guideHtml(page);
+    assert.ok(g.title && g.text && g.say, page + ' has a title, a sentence and a spoken description');
+    const boxes = g.steps.filter(s => Array.isArray(s));
+    assert.ok(boxes.length >= 3, page + ' has at least three boxes');
+    assert.equal(boxes.filter(b => b[2]).length, 1, page + ' highlights one box');
+    assert.ok(h.includes('role="img"') && h.includes('>' + g.title + '<'));
+    // Nothing in a diagram is a control: it must not look like something to press
+    assert.ok(!/<button|data-act|<input|<select/.test(p.flowHtml(g.steps, g.say)), page + ' diagram holds no controls');
+    // The card can be put away, leaving a line that brings it back; other pages keep theirs
+    assert.match(h, /data-act="guide-hide" data-page="[a-z]+" aria-expanded="true">Hide</);
+    p.guideSet(page, true);
+    const gone = p.guideHtml(page);
+    assert.ok(!gone.includes('role="img"') && /data-act="guide-show"[^>]*aria-expanded="false">Show: /.test(gone));
+    p.guideSet(page, false);
+    assert.equal(p.guideHtml(page), h);
+  }
+  assert.equal(p.guideHtml('overview'), '');
+  // Pages with an Outputs and Inputs switch turn the arrows round
+  assert.ok(p.guideHtml('ports', 'out').includes('→') && !p.guideHtml('ports', 'out').includes('←'));
+  assert.ok(p.guideHtml('ports', 'in').includes('←') && !p.guideHtml('ports', 'in').includes('→'));
+  assert.deepEqual(plain(p.guide('ports', 'in')).steps.filter(Array.isArray).map(b => b[0]), ['In', 'Hardware label', 'Plate', 'Connected', 'Location']);
+});

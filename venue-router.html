@@ -212,6 +212,7 @@ td.num{font-family:var(--mono);color:var(--ink-3);width:52px}
 .s-foot{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:center;color:var(--ink-3);font-size:13px;margin-top:10px}
 .lbl{display:flex;align-items:center;gap:8px;color:var(--ink-2);font-size:13px}
 .chip.rec{background:var(--bad-soft);color:var(--bad)}
+.cabflow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin:10px 0 2px} .cabflow .st{border:1px solid var(--line);border-radius:var(--r);padding:6px 10px;flex:1 1 96px;min-width:96px;font-size:12px;color:var(--ink-2)} .cabflow .st b{display:block;font-size:13px;color:var(--ink)} .cabflow .st.far{border-color:var(--brand);background:var(--brand-soft)} .cabflow .ar{align-self:center;font-size:18px;color:var(--ink-2)} .cabflow .in{align-self:center;font-size:12px;color:var(--ink-2)}
 .chip.rec::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--bad);margin-right:6px}
 .xbtn{border:0;background:none;color:inherit;padding:0;margin-left:6px;min-width:22px;min-height:22px;font-size:15px;line-height:1;border-radius:4px}
 .xbtn:hover{background:var(--line-2)}
@@ -854,7 +855,7 @@ function savePanels(msg){
   if(!LIVE)return;
   fetch('panels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(PANELS)}).then(function(r){if(!r.ok)throw 0;panelErr='';if(msg)say(msg)}).catch(function(){panelErr='The patch panels could not be saved. Try again.';render()})}
 function renderPanels(){
-  var h='';
+  var h=guideHtml('panels');
   if(panelErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(panelErr)+'</p>';
   if(panelImport){var pi=panelImport;
     h+='<section class="card panel"><h2>Import from '+esc(pi.name||'file')+'</h2>';
@@ -1157,6 +1158,7 @@ function renderPorts(){
   if(plateSheet){renderPlateSheet();return}
   var devs=portDevs(),dev=portDevOf(portDev);portDev=dev.key;
   var isR=dev.key==='rtr',rows=portRows(dev.key,portDir),needle=portQ.trim().toLowerCase(),h='',plates=isR&&!!PORTS.plates[portDir];
+  h+=guideHtml('ports',portDir);
   if(portErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(portErr)+'</p>';
   if(portImport){var pi=portImport;
     h+='<section class="card panel"><h2>Import from '+esc(pi.name||'file')+'</h2>';
@@ -1269,11 +1271,54 @@ function cabSave(next){
   if(nx){cabOpen={dir:nx.dir,n:nx.n};cabDraft=cabDraftFor(nx.dir,nx.n)}else{cabOpen=null;cabDraft=null;if(next)say('That was the last run in this list.')}
   render();
   if(cabOpen){var f=$('cb-connected');if(f&&f.focus){f.focus();var br=f.getBoundingClientRect();if(br.top<0||br.top>window.innerHeight-200)f.scrollIntoView({block:'center'})}}}
+/* Every setup page opens with a picture of what the page records, for an engineer who is not a technician. A step is a
+   box [name, what it is, highlighted?] or a plain string drawn between boxes: an arrow, or a joining word. On pages with
+   an Outputs and Inputs switch the arrows follow the signal: away from the router on outputs, toward it on inputs. */
+function flowHtml(steps,say){
+  return '<div class="cabflow" role="img" aria-label="'+esc(say)+'">'+steps.map(function(s){
+    if(typeof s==='string')return /^[→←+]$/.test(s)?'<span class="ar" aria-hidden="true">'+s+'</span>':'<span class="in">'+esc(s)+'</span>';
+    return '<div class="st'+(s[2]?' far':'')+'"><b>'+esc(s[0])+'</b>'+esc(s[1])+'</div>'}).join('')+'</div>'}
+function guide(page,dir){
+  var out=dir!=='in',ar=out?'→':'←';
+  if(page==='cabling')return {title:'How to read a row',
+    text:(out?'An output run starts at the router and ends at a piece of equipment. "Ends at" is that equipment, not a place.':'An input run starts at a piece of equipment and ends at the router. "Comes from" is that equipment, not a place.')+' The columns below are in this order.',
+    say:out?'The signal leaves the router output, goes through the rack panel and the wall plate, and ends at the equipment that shows or uses it. Where is the room that equipment is in.':'The signal comes from the equipment that makes the picture, through the wall plate and the rack panel, into the router input. Where is the room that equipment is in.',
+    steps:[[out?'Router output':'Router input','the port on the router'],ar,['Rack panel','the line it leaves the rack through, if any'],ar,['Wall plate or far end','the plate on the wall, or where the line stops'],ar,[out?'Ends at':'Comes from',out?'the equipment that shows or uses it, such as a monitor':'the equipment that makes the picture, such as a camera',true],'in',['Where','the room, and the location in it']]};
+  if(page==='ports')return {title:'What one row records',
+    text:'Each row is one socket on the back of a device, and what is on the other end of its cable. The device only knows the socket\'s name; the rest is typed in here.',
+    say:(out?'An output socket and the name the device shows for it, then the wall plate if it has one, then the equipment connected to it':'The equipment connected, then the wall plate if there is one, then the input socket and the name the device shows for it')+'. Location is the room that equipment is in.',
+    steps:[[out?'Out':'In','the socket\'s number on the device'],'named',['Hardware label','the name the device shows for it'],ar,['Plate','what is printed on the wall plate, if it is on a wall'],ar,['Connected',out?'the equipment it feeds':'the equipment that feeds it',true],'in',['Location','the room, and the location in it']]};
+  if(page==='panels')return {title:'What a patch panel does',
+    text:'A patch panel is a row of jacks in the rack. Some jacks are wired to the router and some to cables that leave the rack. A short patch cable joins one to the other, and that cable is the only part a person moves, so it is what this page records.',
+    say:'A router port is wired to its own jack on the panel. A patch cable joins that jack to a line jack. The line jack\'s fixed cable runs to a wall plate or other far end.',
+    steps:[['Router port','an input or output on the router'],'wired to',['Router jack','its own jack on the panel'],'→',['Patch cable','the short cable a person plugs in',true],'→',['Line jack','the jack whose cable leaves the rack'],'wired to',['Far end','a wall plate, or wherever the cable stops']]};
+  if(page==='devices')return {title:'How a device is hooked up',
+    text:'The app finds each device at its network address, but a device cannot say which cables are plugged into it. Edit on a row records which router ports its cables go to.',
+    say:'A router output sends a picture to a device such as a monitor, recorder, converter or encoder. A recorder or converter sends its own picture back to a router input.',
+    steps:[['Router output','sends a picture to the device'],'→',['Device','a monitor, recorder, converter or encoder',true],'→',['Router input','where its picture comes back, for a recorder or converter']]};
+  if(page==='spaces')return {title:'What a space is',
+    text:'A space is a room or area a volunteer chooses by name. It holds the screens they may change there, and the quick settings that set all of those screens at once.',
+    say:'A space has screens, which are router outputs, and quick settings, which are saved set-ups of those screens. Volunteers choose the space, then a screen, then what it shows.',
+    steps:[['Space','a room or area, by a name volunteers know'],'has',['Screens','the router outputs in that room',true],'+',['Quick settings','saved set-ups, such as Sunday service'],'→',['Volunteers','choose the space, then a screen, then what it shows']]};
+  if(page==='floor')return {title:'How to build the floor plan',
+    text:'The floor plan is a picture of the building with a pin for each screen, piece of equipment and room. Work from left to right.',
+    say:'First choose Arrange. Then add a picture of the building. Then select a pin in the list and click the plan where it belongs, or drag a pin to move it. Then choose Done arranging and select a pin to see what is there.',
+    steps:[['1. Arrange','turns on moving and adding'],'→',['2. Plan image','add a picture of the building'],'→',['3. Place pins','select one below, then click the plan; drag to move it',true],'→',['4. Done arranging','select a pin to see what is there']]};
+  return null}
+/* Someone who knows a page can put its picture away. The choice is kept in this browser, one page at a time, and the
+   picture comes back from the line left in its place. */
+var guideHidden={};try{guideHidden=JSON.parse(localStorage.getItem('vr-guide-hidden')||'{}')||{}}catch(e){guideHidden={}}
+function guideSet(page,hide){if(hide)guideHidden[page]=1;else delete guideHidden[page];try{localStorage.setItem('vr-guide-hidden',JSON.stringify(guideHidden))}catch(e){}}
+function guideHtml(page,dir){var g=guide(page,dir);if(!g)return '';
+  if(guideHidden[page])return '<p class="note guide"><button type="button" class="linkbtn" data-act="guide-show" data-page="'+page+'" aria-expanded="false">Show: '+esc(g.title.charAt(0).toLowerCase()+g.title.slice(1))+'</button></p>';
+  return '<section class="card panel guide"><h2 style="display:flex;justify-content:space-between;align-items:center;gap:12px">'+esc(g.title)+'<button type="button" class="linkbtn" style="font-size:13px" data-act="guide-hide" data-page="'+page+'" aria-expanded="true">Hide</button></h2><p class="note">'+esc(g.text)+'</p>'+flowHtml(g.steps,g.say)+'</section>'}
+function cabFlowHtml(dir){var g=guide('cabling',dir);return flowHtml(g.steps,g.say)}
 function cabHtml(){
   var all=cabRuns(cabDir),rows=cabList(),n=function(s){return all.filter(function(r){return r.state===s}).length},h='';
   if(portErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(portErr)+'</p>';
   if(panelErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(panelErr)+'</p>';
   h+='<section class="card panel"><h2>A trial page <span class="chip brand">Trial</span></h2><p class="note">Each row is one router port and its whole run. This page shows and saves the same records as Ports and Patch panels, so anything you fill in here appears there too, and nothing is lost if this page is later taken away. Add a patch panel, or set how wall plates are marked, on those pages.</p></section>';
+  h+=guideHtml('cabling',cabDir);
   h+='<div class="field"><div class="seg" role="group" aria-label="Which ports"><button type="button" data-cabdir="out" class="'+(cabDir==='out'?'on':'')+'" aria-pressed="'+(cabDir==='out')+'">Outputs</button><button type="button" data-cabdir="in" class="'+(cabDir==='in'?'on':'')+'" aria-pressed="'+(cabDir==='in')+'">Inputs</button></div><input type="search" id="cab-q" placeholder="Stage" aria-label="Filter the runs" value="'+esc(cabQ)+'"><label for="cab-show" style="font-weight:500">Show</label><select id="cab-show">'+[['all','All runs'],['gaps','Runs with gaps'],['todo','Named, nothing recorded'],['done','Complete'],['unused','Unused ports']].map(function(o){return '<option value="'+o[0]+'"'+(cabShow===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></div>';
   h+='<div class="field"><span class="chip ok">'+n('done')+' complete</span><span class="chip'+(n('gaps')?' warn':'')+'">'+n('gaps')+' with gaps</span><span class="chip">'+n('todo')+' named, nothing recorded</span><span class="chip">'+n('unused')+' unused</span>'+info('cabling','About this list',['A run is complete when the app knows what it ends at and where that is. Equipment in the rack that the app already knows about, such as the switcher, a recorder or a monitor, is complete without anything typed.','Grey text is something the app already knows. "Missing" marks a gap.','Choose Fill in on a row and work from left to right: the panel line it leaves the rack through, its wall plate, what it ends at, and where. Save and go to the next one moves down the list as it is filtered now.','Nothing on this page changes a device.'])+'</div>';
   h+='<section class="card"><div class="scroll"><table><thead><tr><th>'+(cabDir==='in'?'In':'Out')+'</th><th>Router label</th><th>Rack panel</th><th>Wall plate or far end</th><th>'+(cabDir==='in'?'Comes from':'Ends at')+'</th><th>Where</th><th></th><th></th></tr></thead><tbody>';
@@ -1668,7 +1713,7 @@ function savePins(){
   else{try{localStorage.setItem('vr-floor-pins',JSON.stringify(FLOOR.pins))}catch(e){}}}
 function renderFloor(){
   var items=floorItems().filter(volCanSee),placed=items.filter(function(i){return FLOOR.pins[i.key]}),un=items.filter(function(i){return !FLOOR.pins[i.key]}),img=localImg||(FLOOR.hasImage?'floor-image?v='+FLOOR.v:null),h='';
-  if(role!=='engineer'){arrange=false;placing=null}
+  if(role!=='engineer'){arrange=false;placing=null}else h+=guideHtml('floor');
   h+='<div class="field">';
   if(role==='engineer')h+='<button type="button" class="btn'+(arrange?' on':'')+'" data-act="arrange" aria-pressed="'+arrange+'">'+(arrange?'Done arranging':'Arrange')+'</button>';
   if(arrange)h+='<label class="btn" for="floor-file">'+(img?'Replace plan image':'Add plan image')+'</label><input type="file" id="floor-file" accept="image/png,image/jpeg,image/webp" hidden>'+(img?'<button type="button" class="btn" data-act="floor-noimg">Remove image</button>':'');
@@ -1714,6 +1759,7 @@ function renderSpaces(){
   var named='',plain='';RT.outL.forEach(function(l,o){if(usedD[o])return;var op='<option value="'+o+'">'+(o+1)+' · '+esc(clean(l))+'</option>';if(plainOut(l))plain+=op;else named+=op});
   var options=(named?'<optgroup label="Named router outputs">'+named+'</optgroup>':'')+(plain?'<optgroup label="Unnamed router outputs">'+plain+'</optgroup>':'');
   var h='<section class="card hero info"><div class="state"><div class="big">Spaces set up the app for everyone</div><p>Volunteers see these names, in this order, with these screens. '+(LIVE?'Changes are saved on the server as you make them.':'This is a snapshot, so changes are saved in this browser only.')+'</p></div></section>';
+  h+=guideHtml('spaces');
   if(spErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(spErr)+'</p>';
   h+='<section class="card panel"><h2>Add a space</h2><div class="field"><input type="text" id="sp-new" placeholder="Chapel" aria-label="Name for the new space" style="min-width:200px"><button type="button" class="btn primary" data-act="sp-new">Add space</button></div><p class="note" style="margin-top:10px">New quick settings are made on a space\'s own page: set the screens how you want them, then save that as a preset.</p></section>';
   GROUPS.forEach(function(g,gi){
@@ -1874,7 +1920,7 @@ function devEditHtml(r){
   if(!r.core)h+=line('','<button type="button" class="btn" data-act="dev-rm" data-id="'+esc(r.id)+'">Remove from the app</button>');
   return h}
 function renderDevices(){
-  var rows=devRows(),h='';
+  var rows=devRows(),h=guideHtml('devices');
   if(devErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(devErr)+'</p>';
   var todo=LIVE?rows.filter(function(r){return r.sug&&r.sug.fresh&&r.sug.posts.length}):[];
   if(todo.length){h+='<section class="card panel"><h2>Cabling found in the router\'s labels'+info('dev-cabling','About cabling',['Devices do not report what is plugged into them. The only clue the system holds is the names on the router\'s ports, such as REC-IN-01, so the app reads those.','Nothing is saved until you choose to fill them in. Each device\'s Edit panel shows the same suggestion.'])+'</h2><p class="note" style="margin-bottom:10px">The router\'s port names show how '+(todo.length===1?'one device is':todo.length+' devices are')+' cabled. Check these, then fill them in.</p><ul class="finds">';
@@ -2093,6 +2139,7 @@ document.addEventListener('click',function(e){
     else if(a==='room-rm'){PREFS.roomNames=roomList().filter(function(r){return r!==b.dataset.r});if(!PREFS.roomNames.length)say('The list is empty, so it is worked out from the places in use again.');savePrefs();render()}
     else if(a==='room-add-from'){var rf=$(b.dataset.for);if(rf&&roomAdd(rf.value)){delete placeOther[rf.id];render()}}
     else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
+    else if(a==='guide-hide'||a==='guide-show'){guideSet(b.dataset.page,a==='guide-hide');render();var gb=document.querySelector('.guide [data-page="'+b.dataset.page+'"]');if(gb)gb.focus()}
     else if(a==='cab-save'){cabSave(false)}
     else if(a==='cab-next'){cabSave(true)}
     else if(a==='port-save'){if(portOpen&&portDraft){var pmk=(portDraft.mark||'').trim(),ps={dev:portOpen.dev,dir:portOpen.dir,port:portOpen.n,room:portDraft.room,connected:portDraft.connected,status:portDraft.status,notes:portDraft.notes,want:portDraft.want,plate:portOpen.dev==='rtr'&&portDraft.plate&&pmk&&pmk!==plateRaw(portOpen.dir,portOpen.n)?pmk:''};var pbody={set:[ps]};if(ps.dev==='rtr'&&PORTS.plates[ps.dir]&&!!portDraft.plate!==!!plateName(ps.dir,ps.port)){var pset={},pcur=platePorts(ps.dir);Object.keys(pcur).forEach(function(k){pset[k]=1});if(portDraft.plate)pset[ps.port]=1;else delete pset[ps.port];pbody.plates={};pbody.plates[ps.dir+'On']=portsText(pset)||'none'}
@@ -2275,6 +2322,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabFlowHtml:cabFlowHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>
