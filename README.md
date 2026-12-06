@@ -202,6 +202,8 @@ Venue Router runs in the background, with no window, whether or not anyone is si
 - Double-click it, or choose **Open Venue Router**, to open the app in the browser.
 - **Hide this icon** closes the icon only. Venue Router keeps running. The icon comes back at the next sign-in, or from "Venue Router icon" in the Start menu.
 
+The icon is only a view of the app. The app itself is started by Windows as a background task under the Local Service account, so it does not depend on the icon, on anyone being signed in, or on any window staying open. The icon has no window of its own: nothing appears on the taskbar.
+
 The icon is a PowerShell script that Windows already has everything for, so nothing extra is installed. On a computer where Windows is set to run only trusted scripts in full, it cannot draw an icon and leaves quietly; the app is not affected.
 
 ### Updates

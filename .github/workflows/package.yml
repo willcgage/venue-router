@@ -60,6 +60,9 @@ jobs:
           # The icon by the clock: installed, set to start at sign-in, and able to see the app
           $tray = Join-Path $env:ProgramFiles 'Venue Router\deploy\windows\tray.ps1'
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\Venue Router icon.lnk")) { throw 'The tray icon is not set to start at sign-in.' }
+          # Started with no console, so no window is left on the taskbar
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\Venue Router icon.lnk")
+          if ($link.TargetPath -notmatch 'conhost\.exe$' -or $link.Arguments -notmatch '^--headless ') { throw "The tray icon would start with a window: $($link.TargetPath) $($link.Arguments)" }
           $seen = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tray -SelfTest | ConvertFrom-Json
           "Tray self-test: $($seen | ConvertTo-Json -Compress)"
           if (-not $seen.answering -or $seen.base -ne 'http://localhost:8791/') { throw 'The tray icon could not see the installed app.' }

@@ -59,13 +59,15 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs i
 [Icons]
 Name: "{group}\Venue Router"; Filename: "{app}\Venue Router.url"
 Name: "{group}\Venue Router log"; Filename: "{commonappdata}\Venue Router\logs\venue-router.log"
-; The icon by the clock: started for whoever signs in, and from the Start menu if it has been hidden
-Name: "{commonstartup}\Venue Router icon"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Comment: "Shows that Venue Router is running"
-Name: "{group}\Venue Router icon"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Comment: "Shows that Venue Router is running"
+; The icon by the clock: started for whoever signs in, and from the Start menu if it has been hidden.
+; It is started through conhost --headless so that it has no window at all: where Windows Terminal is the
+; default, PowerShell's own "-WindowStyle Hidden" leaves a minimized window on the taskbar.
+Name: "{commonstartup}\Venue Router icon"; Filename: "{sys}\conhost.exe"; Parameters: "--headless ""{sys}\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Comment: "Shows that Venue Router is running"
+Name: "{group}\Venue Router icon"; Filename: "{sys}\conhost.exe"; Parameters: "--headless ""{sys}\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Comment: "Shows that Venue Router is running"
 
 [Run]
 ; The icon by the clock, for the person who ran Setup. After an update started from the icon, this brings it back.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Flags: nowait runasoriginaluser runhidden
+Filename: "{sys}\conhost.exe"; Parameters: "--headless ""{sys}\WindowsPowerShell\v1.0\powershell.exe"" -NoProfile -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Flags: nowait runasoriginaluser runhidden
 Filename: "{app}\Venue Router.url"; Description: "Open Venue Router now"; Flags: postinstall shellexec nowait skipifsilent
 
 [UninstallRun]
