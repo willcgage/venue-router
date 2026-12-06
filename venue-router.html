@@ -244,6 +244,7 @@ td.num{font-family:var(--mono);color:var(--ink-3);width:52px}
       <button type="button" data-nav="patch" data-eng><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>Full patch</button>
       <button type="button" data-nav="ports" data-eng><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><path d="M8 4h6M8 12h6"/></svg>Ports</button>
       <button type="button" data-nav="panels" data-eng><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="1.5" y="4" width="13" height="8" rx="1.5"/><circle cx="5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="11" cy="8" r="1"/></svg>Patch panels</button>
+      <button type="button" data-nav="cabling" data-eng><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="2.5" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13.5" cy="8" r="1.5"/><path d="M4 8h2.5M9.5 8H12"/></svg>Cabling<span class="chip brand" style="margin-left:auto">Trial</span></button>
       <button type="button" data-nav="devices"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="4" rx="1"/><rect x="2" y="9" width="12" height="4" rx="1"/></svg>Devices</button>
       <button type="button" data-nav="spaces" data-eng><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><path d="M11.5 9.5v4M9.5 11.5h4"/></svg>Spaces</button>
     </nav>
@@ -557,7 +558,7 @@ function roomTrace(r,o,plumb,seen){
 /* ---------- shell ---------- */
 function renderShell(){
   var g=view==='room'?grp(roomId):null,r=view==='room'&&!g?ROOMS.filter(function(x){return x.id===roomId})[0]:null;
-  var titles={overview:['Overview','Is everything showing what it should?'],map:['System map','Every screen, and where its picture comes from. Select one to follow its path.'],floor:['Floor plan','Where each screen is in the building, and what it is showing.'],path:['Signal path','Follow a picture from its source to a screen.'],patch:['Full patch','Every router output and what feeds it.'],panels:['Patch panels','What is patched where in the rack, and which jacks are open.'],ports:['Ports','What each router port is for: its plate, what is plugged in, and the name it should carry.'],devices:['Devices','Add, find and place the routers and switchers the app watches.'],spaces:['Spaces','Name the rooms and choose which screens belong to each.']};
+  var titles={overview:['Overview','Is everything showing what it should?'],map:['System map','Every screen, and where its picture comes from. Select one to follow its path.'],floor:['Floor plan','Where each screen is in the building, and what it is showing.'],path:['Signal path','Follow a picture from its source to a screen.'],patch:['Full patch','Every router output and what feeds it.'],cabling:['Cabling','Each router port and its whole run on one row: panel, plate, what it ends at, and where.'],panels:['Patch panels','What is patched where in the rack, and which jacks are open.'],ports:['Ports','What each router port is for: its plate, what is plugged in, and the name it should carry.'],devices:['Devices','Add, find and place the routers and switchers the app watches.'],spaces:['Spaces','Name the rooms and choose which screens belong to each.']};
   var t=view==='room'?[g?g.name:r?r.place:'Room',g?'Tap a screen, then choose what it should show.':'This room has its own switcher. Watch only.']:titles[view];
   if(space!=='all'&&!grp(space)&&!spaceRoom())space='all';
   var sp=$('space'),sig=GROUPS.map(function(x){return x.id}).concat(ROOMS.map(function(x){return x.id})).join(',');
@@ -1182,6 +1183,112 @@ function renderPorts(){
   if(!LIVE)h+='<p class="note">Editing and importing need the live server.</p>';
   $('main').innerHTML=h}
 
+/* ---------- cabling (trial) ---------- */
+/* One row for each router port, showing its whole run: the port, the rack panel it leaves through, its wall plate or the
+   far end of its line, what it ends at, and where that is. The page keeps no record of its own. Every value is read
+   from, and saved to, the port register and the patch panels, so Ports and Patch panels show the same thing, and taking
+   this page away would lose nothing. */
+var cabDir='out',cabQ='',cabShow='all',cabOpen=null,cabDraft=null;
+/* What the app already knows about the far side of a port, leaving out the patch panel, which has its own column */
+function cabEndAuto(dir,n){var m=patchOf(dir,n),t=knownEnd(portDevOf('rtr'),dir,n);
+  if(!m||t!==patchText(m))return t;
+  if(dir!=='out')return '';
+  var ne=ndiOut(n),g=groupOf(n);return ne?ndiName(ne)+', an NDI encoder':g?'Screen in '+g.name:''}
+/* Where that is, when the far side is a device whose place is already recorded */
+function cabWhereAuto(dir,n){var k,c,m,r,ne;
+  if(dir==='out'){
+    if(n<TIE_IN)return PLACES.sw||'';
+    if((k=deckByFeed(n)))return k.place||'';
+    c=CONVS.filter(function(x){return (x.feeds||[]).indexOf(n)>=0})[0];if(c)return c.place||'';
+    if((m=monByFeed(n)))return m.m.place||'';
+    r=LINKS.filter(function(l){return l.rtrOut===n})[0];if(r&&PLACES[r.room])return PLACES[r.room];
+    if((ne=ndiOut(n)))return ne.place||'';
+    return ''}
+  if(n<TIE_OUT)return PLACES.sw||'';
+  if((k=deckByReturn(n)))return k.place||'';
+  if((c=convByReturn(n)))return c.place||'';
+  return ''}
+function cabPlain(dir,l){return dir==='out'?plainOut(l):/^(RTR-IN-\d+|Input \d+|SW Out \d+)$/.test(l)}
+/* state is: done, nothing is missing; gaps, something is recorded and something is missing; todo, the port has a name
+   and nothing is recorded; unused, a port with a plain name and nothing recorded. */
+function cabRuns(dir){var labels=dir==='in'?RT.inL:RT.outL,recs=PORTS.rtr[dir]||{};
+  return labels.map(function(l,n){
+    var r=recs[n]||{},own=rtrJack(dir,n),line=patchOf(dir,n),plate=plateName(dir,n),rack=rackEnd(dir,n),endA=cabEndAuto(dir,n),whereA=cabWhereAuto(dir,n)||(line&&line.jack.to)||'',end=r.connected||'',where=r.room||'',gaps=[];
+    /* A port's own jack with nothing plugged in is open, not half recorded. Nor is a plate that was only worked out
+       from a plain label such as "RTR-OUT-12": until someone says which ports have plates, that is an unused port. */
+    var started=!!(line||end||where||endA||r.status||r.notes||(plate&&(platesSaved(dir)||!cabPlain(dir,l))));
+    if(started&&!rack&&r.status!=='spare'){if(!end&&!endA)gaps.push('end');if(!where&&!whereA)gaps.push('where')}
+    if(plate&&!platesSaved(dir)&&cabPlain(dir,l))plate='';
+    return {dir:dir,n:n,no:n+1,l:l,own:own,line:line,plate:plate,rack:rack,end:end,endAuto:endA,where:where,whereAuto:whereA,status:r.status||'',gaps:gaps,state:started?(gaps.length?'gaps':'done'):cabPlain(dir,l)?'unused':'todo'}})}
+function cabPanelText(r){return r.own&&r.line?jackName(r.own)+' → '+jackName(r.line):r.line?r.line.panel.name+' · '+jackName(r.line):r.own?jackName(r.own):''}
+function cabFarText(r){return r.plate||(r.line&&r.line.jack.to)||''}
+function cabList(){var rows=cabRuns(cabDir),needle=cabQ.trim().toLowerCase();
+  if(cabShow!=='all')rows=rows.filter(function(r){return r.state===cabShow});
+  if(needle)rows=rows.filter(function(r){return [r.no,r.l,cabPanelText(r),cabFarText(r),r.end||r.endAuto,r.where||r.whereAuto].join(' ').toLowerCase().indexOf(needle)>=0});
+  return rows}
+function cabDraftFor(dir,n){var cur=patchOf(dir,n),rec=PORTS.rtr[dir][n]||{};
+  return {line:cur?cur.panel.id+':'+cur.idx:'',to:cur?cur.jack.to:'',plate:!!plateName(dir,n),mark:rec.plate||plateRaw(dir,n),connected:rec.connected||'',room:rec.room||''}}
+function cabJack(v){var m=/^(.+):(\d+)$/.exec(v||''),p=m&&PANELS.filter(function(x){return x.id===m[1]})[0],j=p&&p.jacks[+m[2]];return j&&!j.rtr&&!j.none?j:null}
+/* Puts a filled-in run into the two records it belongs to. Returns {panels: whether the panels changed, body: what to
+   send to the port register, or null when nothing there changed}. Nothing is sent here. */
+function cabApply(dir,n,d){
+  var nj=cabJack(d.line),moved=false;
+  /* One line is patched to a port. Choosing another unplugs the first, and a line that was patched elsewhere moves here. */
+  PANELS.forEach(function(p){p.jacks.forEach(function(j){if(j!==nj&&j.patch&&j.patch.dir===dir&&j.patch.port===n){j.patch=null;moved=true}})});
+  if(nj){if(!samePatch(nj.patch,{dir:dir,port:n})){nj.patch={dir:dir,port:n};moved=true}
+    var to=String(d.to||'').trim().slice(0,80);if(nj.to!==to){nj.to=to;moved=true}}
+  var old=PORTS.rtr[dir][n]||{},mk=String(d.mark||'').trim().slice(0,40),canPlate=!!PORTS.plates[dir]&&!rackEnd(dir,n),was=!!plateName(dir,n);
+  var rec={room:String(d.room||'').trim().slice(0,60),connected:String(d.connected||'').trim().slice(0,60),status:old.status||'',notes:old.notes||'',want:old.want||'',plate:canPlate?(d.plate&&mk&&mk!==plateRaw(dir,n)?mk:''):(old.plate||'')};
+  var same=rec.room===(old.room||'')&&rec.connected===(old.connected||'')&&rec.plate===(old.plate||''),body=null;
+  if(!same||(canPlate&&!!d.plate!==was)){
+    body={set:[{dev:'rtr',dir:dir,port:n,room:rec.room,connected:rec.connected,status:rec.status,notes:rec.notes,want:rec.want,plate:rec.plate}]};
+    if(canPlate&&!!d.plate!==was){var set={},cur=platePorts(dir);Object.keys(cur).forEach(function(k){set[k]=1});if(d.plate)set[n]=1;else delete set[n];
+      body.plates={};body.plates[dir+'On']=portsText(set)||'none';PORTS.plates[dir+'On']=body.plates[dir+'On']}
+    /* Shown at once, without waiting for the server to send it back */
+    if(rec.room||rec.connected||rec.status||rec.notes||rec.want||rec.plate)PORTS.rtr[dir][n]=rec;else delete PORTS.rtr[dir][n]}
+  return {panels:moved,body:body}}
+function cabSave(next){
+  if(!cabOpen||!cabDraft||!LIVE)return;
+  var list=cabList(),at=-1,i;for(i=0;i<list.length;i++)if(list[i].n===cabOpen.n)at=i;
+  var res=cabApply(cabOpen.dir,cabOpen.n,cabDraft),nx=next&&at>=0&&list[at+1]?list[at+1]:null;
+  if(res.panels)savePanels(res.body?'':'Saved for everyone.');
+  if(res.body)portsPost(res.body,'Saved for everyone.');
+  if(!res.panels&&!res.body)say('Nothing was changed.');
+  if(nx){cabOpen={dir:nx.dir,n:nx.n};cabDraft=cabDraftFor(nx.dir,nx.n)}else{cabOpen=null;cabDraft=null;if(next)say('That was the last run in this list.')}
+  render();
+  if(cabOpen){var f=$('cb-connected');if(f&&f.focus){f.focus();var br=f.getBoundingClientRect();if(br.top<0||br.top>window.innerHeight-200)f.scrollIntoView({block:'center'})}}}
+function cabHtml(){
+  var all=cabRuns(cabDir),rows=cabList(),n=function(s){return all.filter(function(r){return r.state===s}).length},h='';
+  if(portErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(portErr)+'</p>';
+  if(panelErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(panelErr)+'</p>';
+  h+='<section class="card panel"><h2>A trial page <span class="chip brand">Trial</span></h2><p class="note">Each row is one router port and its whole run. This page shows and saves the same records as Ports and Patch panels, so anything you fill in here appears there too, and nothing is lost if this page is later taken away. Add a patch panel, or set how wall plates are marked, on those pages.</p></section>';
+  h+='<div class="field"><div class="seg" role="group" aria-label="Which ports"><button type="button" data-cabdir="out" class="'+(cabDir==='out'?'on':'')+'" aria-pressed="'+(cabDir==='out')+'">Outputs</button><button type="button" data-cabdir="in" class="'+(cabDir==='in'?'on':'')+'" aria-pressed="'+(cabDir==='in')+'">Inputs</button></div><input type="search" id="cab-q" placeholder="Stage" aria-label="Filter the runs" value="'+esc(cabQ)+'"><label for="cab-show" style="font-weight:500">Show</label><select id="cab-show">'+[['all','All runs'],['gaps','Runs with gaps'],['todo','Named, nothing recorded'],['done','Complete'],['unused','Unused ports']].map(function(o){return '<option value="'+o[0]+'"'+(cabShow===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></div>';
+  h+='<div class="field"><span class="chip ok">'+n('done')+' complete</span><span class="chip'+(n('gaps')?' warn':'')+'">'+n('gaps')+' with gaps</span><span class="chip">'+n('todo')+' named, nothing recorded</span><span class="chip">'+n('unused')+' unused</span>'+info('cabling','About this list',['A run is complete when the app knows what it ends at and where that is. Equipment in the rack that the app already knows about, such as the switcher, a recorder or a monitor, is complete without anything typed.','Grey text is something the app already knows. "Missing" marks a gap.','Choose Fill in on a row and work from left to right: the panel line it leaves the rack through, its wall plate, what it ends at, and where. Save and go to the next one moves down the list as it is filtered now.','Nothing on this page changes a device.'])+'</div>';
+  h+='<section class="card"><div class="scroll"><table><thead><tr><th>'+(cabDir==='in'?'In':'Out')+'</th><th>Router label</th><th>Rack panel</th><th>Wall plate or far end</th><th>'+(cabDir==='in'?'Comes from':'Ends at')+'</th><th>Where</th><th></th><th></th></tr></thead><tbody>';
+  var miss='<span class="chip warn">Missing</span>',grey=function(t){return '<span class="empty" title="Already known to the app">'+esc(t)+'</span>'};
+  rows.forEach(function(r){var open=LIVE&&cabOpen&&cabOpen.dir===r.dir&&cabOpen.n===r.n,pt=cabPanelText(r);
+    h+='<tr'+(open?' class="devsel"':'')+'><td class="num">'+r.no+'</td><td>'+esc(r.l)+'</td><td>'+esc(pt)+(r.own&&!r.line?' <span class="empty">nothing plugged in</span>':'')+(r.own&&r.line?'<div class="empty">'+esc(r.line.panel.name)+'</div>':'')+'</td><td>'+esc(cabFarText(r))+'</td>';
+    h+='<td>'+(r.end?esc(r.end):r.endAuto?grey(r.endAuto):r.gaps.indexOf('end')>=0?miss:'')+'</td><td>'+(r.where?esc(r.where):r.whereAuto?grey(r.whereAuto):r.gaps.indexOf('where')>=0?miss:'')+'</td>';
+    h+='<td>'+(r.state==='done'?'<span class="chip ok">'+(r.status==='spare'?'Spare':'Complete')+'</span>':r.state==='gaps'?'<span class="chip warn">'+r.gaps.length+(r.gaps.length===1?' gap':' gaps')+'</span>':r.state==='todo'?'<span class="chip">Nothing recorded</span>':'')+'</td>';
+    h+='<td style="text-align:right;white-space:nowrap">'+(LIVE?'<button type="button" class="btn" data-act="cab-edit" data-dir="'+r.dir+'" data-n="'+r.n+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Fill in')+'</button>':'')+'</td></tr>';
+    if(open){var d=cabDraft,lines=PANELS.some(function(p){return p.jacks.some(function(j){return !j.rtr&&!j.none})});
+      h+='<tr class="devedit"><td colspan="8">';
+      h+='<div class="field devline"><label class="devk" for="cb-line">Leaves the rack through</label>';
+      if(lines){h+='<select id="cb-line" data-cb="line"><option value="">No patch panel line</option>'+PANELS.map(function(p){var o=p.jacks.map(function(j,k){if(j.rtr||j.none)return '';var v=p.id+':'+k,el=j.patch&&!(j.patch.dir===r.dir&&j.patch.port===r.n);return '<option value="'+esc(v)+'"'+(d.line===v?' selected':'')+'>'+esc(jackName({jack:j,idx:k})+(j.to?' · '+j.to:'')+(el?' (now on '+patchWord(j.patch)+')':''))+'</option>'}).join('');return o?'<optgroup label="'+esc(p.name)+'">'+o+'</optgroup>':''}).join('')+'</select><span class="note">'+(r.own?'This port\'s own jack on the panel is '+esc(jackName(r.own))+'. Choose the line its patch cable goes to.':'The panel line this port is patched to, if it has one.')+'</span>'}
+      else h+='<span class="note">No patch panel line is recorded. If this run goes through a panel, add the panel under Patch panels first.</span>';
+      h+='</div>';
+      if(cabJack(d.line))h+='<div class="field devline"><label class="devk" for="cb-to">The line goes to</label><input type="text" id="cb-to" data-cb="to" value="'+esc(d.to)+'" maxlength="80" placeholder="Wall box behind the stage" style="max-width:340px"><span class="note">Where its fixed cable ends.</span></div>';
+      if(PORTS.plates[r.dir]&&!r.rack){h+='<div class="field devline"><span class="devk">Wall plate</span><label class="check"><input type="checkbox" id="cb-plate" data-cb-plate="1"'+(d.plate?' checked':'')+'>This port ends at a wall plate</label></div>';
+        if(d.plate)h+='<div class="field devline"><label class="devk" for="cb-mark">Plate is marked</label><input type="text" id="cb-mark" data-cb="mark" value="'+esc(d.mark)+'" maxlength="40" placeholder="'+esc(plateRaw(r.dir,r.n))+'" style="max-width:200px"><span class="note">What is printed on the plate.</span></div>'}
+      h+='<div class="field devline"><label class="devk" for="cb-connected">'+(r.dir==='in'?'Comes from':'Ends at')+'</label><input type="text" id="cb-connected" data-cb="connected" value="'+esc(d.connected)+'" maxlength="60" placeholder="'+(r.dir==='in'?'Handheld camera':'Confidence monitor')+'" style="max-width:260px"><span class="note">'+(r.endAuto?'The app already knows: '+esc(r.endAuto)+'. Fill this in only to say it differently.':'What is plugged in at the far end.')+'</span></div>';
+      h+='<div class="field devline"><label class="devk" for="cb-room">Where</label><input type="text" id="cb-room" data-cb="room" value="'+esc(d.room)+'" maxlength="60" placeholder="Main hall, stage left" style="max-width:260px"><span class="note">'+(r.whereAuto?'The app already has: '+esc(r.whereAuto)+'.':'Where the far end is. Places already in use are offered as you type.')+'</span></div>';
+      h+='<div class="field devline"><span class="devk"></span><button type="button" class="btn primary" data-act="cab-next">Save and go to the next one</button><button type="button" class="btn" data-act="cab-save">Save</button><button type="button" class="btn" data-act="cab-cancel">Cancel</button></div></td></tr>'}});
+  if(!rows.length)h+='<tr><td colspan="8">'+(cabQ.trim()||cabShow!=='all'?'No run matches that.':'The router has not reported its ports yet.')+'</td></tr>';
+  h+='</tbody></table></div></section>';
+  if(!LIVE)h+='<p class="note">Filling in runs needs the live server.</p>';
+  return h}
+function renderCabling(){$('main').innerHTML=cabHtml()}
+
 /* ---------- system map ---------- */
 var mapSel=null,mapScope='rooms',mapUnused=false,mapNamed=true,mapQ='';
 function cut(s,n){return s.length>n?s.slice(0,n-1)+'…':s}
@@ -1765,7 +1872,7 @@ function render(){
   if(simple&&space!=='all'&&((grp(space)&&grp(space).hidden)||PREFS.hideRooms.indexOf(space)>=0))space='all';
   renderShell();
   if(simple){if(view==='floor'){renderFloor();$('main').insertAdjacentHTML('afterbegin','<div><button type="button" class="btn lg" data-nav="overview">Back</button></div>')}else{renderSimple();if(space==='all'&&!pinAsk){var nft=$('main').querySelector('.s-foot'),nh=ndiDisplaysHtml(true);if(nh){if(nft&&nft.insertAdjacentHTML)nft.insertAdjacentHTML('beforebegin',nh);else $('main').insertAdjacentHTML('beforeend',nh)}}}}
-  else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='spaces')renderSpaces();else renderDevices();
+  else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='cabling')renderCabling();else if(view==='spaces')renderSpaces();else renderDevices();
   renderBar();
   placeHelp();
   if(fid&&$(fid)){if(typed&&!$(fid).hasAttribute('value')&&$(fid).value==='')$(fid).value=typed;$(fid).focus();if(pos!=null){try{$(fid).setSelectionRange(pos,pos)}catch(e){}}}}
@@ -1784,7 +1891,7 @@ function liveRender(){clearTimeout(holdTimer);if(inUse()){renderShell();holdTime
 /* A place typed two ways is two places to the app. Every place already in use is offered wherever one is typed. A
    place that differs from one in use only by capitals, spaces or punctuation is put into the spelling already in use,
    and one that is a letter or two away is pointed out. */
-var PLACE_SEL='[data-dev-place],[data-pm="place"],[data-pn="place"],[data-pt="room"],[data-devf="place"],[data-devf^="p:"]';
+var PLACE_SEL='[data-dev-place],[data-pm="place"],[data-pn="place"],[data-pt="room"],[data-cb="room"],[data-devf="place"],[data-devf^="p:"]';
 function placeList(){var seen={},out=[],add=function(v){v=String(v||'').trim();if(v&&!seen[v]){seen[v]=1;out.push(v)}};
   ['rtr','sw'].forEach(function(k){add(PLACES[k])});ROOMS.forEach(function(r){add(r.where||r.place)});
   DECKS.concat(CONVS,MONS,NDIS).forEach(function(x){add(x.place)});PANELS.forEach(function(p){add(p.place)});
@@ -1873,6 +1980,10 @@ document.addEventListener('click',function(e){
       var skm=/^(in|out):(\d+)$/.exec(sd.kind||'');
       sp.jacks[panelEdit.j]=sd.kind==='none'?{label:'',to:'',patch:null,none:true}:skm?{label:(sd.label||'').trim(),to:'',patch:null,rtr:{dir:skm[1],port:+skm[2]}}:{label:(sd.label||'').trim(),to:(sd.to||'').trim(),patch:sm?{dir:sm[1],port:+sm[2]}:null};panelEdit=null;savePanels('Saved for everyone.');render()}
     else if(a==='port-cancel'){portOpen=null;portDraft=null;render()}
+    else if(a==='cab-edit'){var ce={dir:b.dataset.dir,n:+b.dataset.n};if(!LIVE)return;if(cabOpen&&cabOpen.dir===ce.dir&&cabOpen.n===ce.n){cabOpen=null;cabDraft=null}else{cabOpen=ce;cabDraft=cabDraftFor(ce.dir,ce.n);portErr=''}render()}
+    else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
+    else if(a==='cab-save'){cabSave(false)}
+    else if(a==='cab-next'){cabSave(true)}
     else if(a==='port-save'){if(portOpen&&portDraft){var pmk=(portDraft.mark||'').trim(),ps={dev:portOpen.dev,dir:portOpen.dir,port:portOpen.n,room:portDraft.room,connected:portDraft.connected,status:portDraft.status,notes:portDraft.notes,want:portDraft.want,plate:portOpen.dev==='rtr'&&portDraft.plate&&pmk&&pmk!==plateRaw(portOpen.dir,portOpen.n)?pmk:''};var pbody={set:[ps]};if(ps.dev==='rtr'&&PORTS.plates[ps.dir]&&!!portDraft.plate!==!!plateName(ps.dir,ps.port)){var pset={},pcur=platePorts(ps.dir);Object.keys(pcur).forEach(function(k){pset[k]=1});if(portDraft.plate)pset[ps.port]=1;else delete pset[ps.port];pbody.plates={};pbody.plates[ps.dir+'On']=portsText(pset)||'none'}
       portOpen=null;portDraft=null;portsPost(pbody,'Saved for everyone.');render()}}
     else if(a==='ports-export'){saveFile(portsCsv(),'venue-router-ports.csv')}
@@ -1937,6 +2048,7 @@ document.addEventListener('click',function(e){
     return}
   var t;
   if((t=e.target.closest('[data-sort]'))){sortClick(t.getAttribute('data-sort'));render();return}
+  if((t=e.target.closest('[data-cabdir]'))){cabDir=t.dataset.cabdir;cabOpen=null;cabDraft=null;render();return}
   if((t=e.target.closest('[data-portdir]'))){portDir=t.dataset.portdir;portOpen=null;portDraft=null;render();return}
   if((t=e.target.closest('[data-space-go]'))){space=t.dataset.spaceGo;try{localStorage.setItem('vr-space',space)}catch(e3){}pick=null;render();window.scrollTo(0,0);return}
   if((t=e.target.closest('[data-flow]'))){flowMode=t.dataset.flow;render();return}
@@ -1981,6 +2093,9 @@ document.addEventListener('change',function(e){var t=e.target;placeTidy(t);
   else if(t.id==='port-only'){portOnly=t.checked;render()}
   else if(t.id==='sheet-own'){plateSheetOwn=t.checked;render()}
   else if(t.id==='sheet-size'){plateSheetSize=t.value;render()}
+  else if(t.id==='cab-show'){cabShow=t.value;cabOpen=null;cabDraft=null;render()}
+  else if(t.dataset.cbPlate){if(cabDraft){cabDraft.plate=t.checked;render()}}
+  else if(t.dataset.cb){if(cabDraft){cabDraft[t.dataset.cb]=t.value;if(t.dataset.cb==='line'){var cj=cabJack(t.value);cabDraft.to=cj?cj.to:'';render()}}}
   else if(t.dataset.ptPlate){if(portDraft){portDraft.plate=t.checked;render()}}
   else if(t.dataset.pt){if(portDraft)portDraft[t.dataset.pt]=t.value}
   else if(t.dataset.rf){(roomFeedDraft[t.dataset.rfid]=roomFeedDraft[t.dataset.rfid]||{input:'',from:''})[t.dataset.rf]=t.value}
@@ -2019,6 +2134,8 @@ document.addEventListener('input',function(e){var t=e.target;
   if(t.dataset.pj){if(panelEdit)panelEdit.draft[t.dataset.pj]=t.value;return}
   if(t.dataset.pm){if(panelSet)panelSet[t.dataset.pm]=t.value;return}
   if(t.dataset.pn){panelNew[t.dataset.pn]=t.value;return}
+  if(t.dataset.cb){if(cabDraft&&t.dataset.cb!=='line')cabDraft[t.dataset.cb]=t.value;return}
+  if(t.id==='cab-q'){cabQ=t.value;cabOpen=null;cabDraft=null;render();return}
   if(t.id==='port-q'){portQ=t.value;render();return}
   if(t.dataset.devf){var fk=t.dataset.devf;if(fk.indexOf('p:')===0)devForm.places[fk.slice(2)]=t.value;else if(fk==='subnet'||fk==='ip'||fk==='place')devForm[fk]=t.value;return}
   if(t.id==='map-q'){mapQ=t.value;render()}
@@ -2036,10 +2153,10 @@ function connectES(){
   es.onmessage=function(e){lost=false;var snap=JSON.parse(e.data);if(mode==='live'){load(snap);latest=snap;liveRender()}else{latest=snap;conn=snap.conn;meta(snap);renderShell()}};
   es.onerror=function(){lost=true;renderShell()}}
 if(LIVE){connectES();window.fetch('auth').then(function(r){return r.json()}).then(function(j){auth.pinSet=!!j.pinSet;auth.ok=!!j.ok;auth.open=!!j.open;render()}).catch(function(){})}
-function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room-')===0){view='room';roomId=h.slice(5)}else if(['overview','map','floor','path','patch','ports','panels','devices','spaces'].indexOf(h)>=0)view=h==='path'?'map':h;render()}
+function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room-')===0){view='room';roomId=h.slice(5)}else if(['overview','map','floor','path','patch','ports','panels','cabling','devices','spaces'].indexOf(h)>=0)view=h==='path'?'map':h;render()}
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

@@ -723,3 +723,82 @@ test('the page says plainly where the version stands', () => {
   assert.equal(at({ latest: '1.3.0', newer: true, url: 'x', checked: 'now', error: '' }, { noUpdateCheck: true }), 'The app is not checking for a newer version.');
   assert.equal(at(undefined), 'Not checked yet.', 'a snapshot from before this was added');
 });
+
+test('the cabling page shows each router port as one run, and marks what is missing', () => {
+  const panels = [{ id: 'p1', name: 'Video patch A', place: 'Rack', jacks: [
+    { label: 'OUT-9', to: '', patch: null, rtr: { dir: 'out', port: 8 } },
+    { label: 'OUT-10', to: '', patch: null, rtr: { dir: 'out', port: 9 } },
+    { label: 'VID-1', to: 'Balcony wall box', patch: { dir: 'out', port: 8 } },
+    { label: 'VID-2', to: '', patch: null },
+  ] }];
+  const reg = fixture.ports();
+  reg.rtr.out = { 6: { room: 'Lobby', connected: 'Lobby screen' }, 7: { connected: 'Side screen' } };
+  const p = loadPage({ ...fixture.snapshot(), ports: reg, panels });
+  const runs = plain(p.cabRuns('out')), at = no => runs.find(r => r.no === no);
+  // Equipment the app already knows about is complete with nothing typed
+  assert.equal(at(1).state, 'done');
+  assert.equal(at(1).endAuto, 'Switcher in 1 · Camera 1');
+  assert.equal(at(5).state, 'done');
+  // Recorded in full, and recorded in part
+  assert.equal(at(7).state, 'done');
+  assert.equal(at(8).state, 'gaps');
+  assert.deepEqual(at(8).gaps, ['where']);
+  // Through the panel: the port's own jack, the line it is patched to, and where that line goes
+  assert.equal(p.cabPanelText(p.cabRuns('out')[8]), 'OUT-9 → VID-1');
+  assert.equal(at(9).whereAuto, 'Balcony wall box');
+  assert.equal(at(9).endAuto, 'Screen in Lobby');
+  assert.equal(at(9).state, 'done');
+  // A port's own jack with nothing plugged in, on a port with a plain name, is an unused port and not a gap
+  assert.equal(at(10).state, 'unused');
+  assert.equal(at(10).plate, '');
+  // Once someone has said which ports have plates, a plate port with nothing else recorded is a run with gaps
+  const saved = fixture.ports(); saved.plates.outOn = '11-12';
+  const q = plain(loadPage({ ...fixture.snapshot(), ports: saved }).cabRuns('out'));
+  assert.equal(q[10].state, 'gaps');
+  assert.equal(q[10].plate, 'RTR-OUT-11');
+  assert.deepEqual(q[10].gaps, ['end', 'where']);
+  assert.equal(q[12].state, 'unused');
+  // Inputs: a named input with nothing recorded is waiting to be recorded
+  const ins = plain(p.cabRuns('in'));
+  assert.equal(ins[8].l, 'Camera A');
+  assert.equal(ins[8].state, 'todo');
+  assert.equal(ins[5].end, 'Handheld camera');
+  assert.deepEqual(ins[5].gaps, ['where']);
+  assert.equal(ins[6].state, 'done');   // the recorder's playback, known from the Devices page
+  assert.match(p.cabHtml(), /A trial page/);
+});
+
+test('filling in a run on the cabling page writes to the port register and the patch panels, and nowhere else', () => {
+  const panels = [{ id: 'p1', name: 'Video patch A', place: 'Rack', jacks: [
+    { label: 'OUT-10', to: '', patch: null, rtr: { dir: 'out', port: 9 } },
+    { label: 'VID-1', to: 'Balcony wall box', patch: { dir: 'out', port: 9 } },
+    { label: 'VID-2', to: '', patch: { dir: 'out', port: 12 } },
+  ] }];
+  const reg = fixture.ports();
+  reg.rtr.out = { 9: { room: 'Balcony', connected: 'Old screen', status: 'fault', notes: 'keep me', want: 'RTR-OUT-10 Balcony' } };
+  const p = loadPage({ ...fixture.snapshot(), ports: reg, panels });
+  const d = plain(p.cabDraftFor('out', 9));
+  assert.deepEqual(d, { line: 'p1:1', to: 'Balcony wall box', plate: true, mark: 'RTR-OUT-10', connected: 'Old screen', room: 'Balcony' });
+  // Saving it unchanged sends nothing
+  assert.deepEqual(plain(p.cabApply('out', 9, d)), { panels: false, body: null });
+  // Move it to another line, which was patched to a different port, and change what it ends at
+  const res = plain(p.cabApply('out', 9, { ...d, line: 'p1:2', to: 'Booth', connected: 'Booth monitor', room: 'Booth' }));
+  assert.equal(res.panels, true);
+  const jacks = plain(p.panelsNow())[0].jacks;
+  assert.equal(jacks[1].patch, null);
+  assert.deepEqual(jacks[2].patch, { dir: 'out', port: 9 });
+  assert.equal(jacks[2].to, 'Booth');
+  assert.equal(jacks[1].to, 'Balcony wall box');
+  // The status, notes and new label that the page does not show are kept as they were
+  assert.deepEqual(res.body, { set: [{ dev: 'rtr', dir: 'out', port: 9, room: 'Booth', connected: 'Booth monitor', status: 'fault', notes: 'keep me', want: 'RTR-OUT-10 Balcony', plate: '' }] });
+  assert.equal(plain(p.cabRuns('out'))[9].end, 'Booth monitor');
+  // Unticking the wall plate takes the port off the list of plate ports
+  const off = plain(p.cabApply('out', 9, { line: 'p1:2', to: 'Booth', plate: false, mark: '', connected: 'Booth monitor', room: 'Booth' }));
+  assert.match(off.body.plates.outOn, /^[\d, -]+$/);
+  assert.equal(plain(p.cabRuns('out'))[9].plate, '');
+  // A router port's own jack cannot be chosen as the line
+  const own = plain(p.cabApply('out', 9, { line: 'p1:0', to: 'x', plate: false, mark: '', connected: 'Booth monitor', room: 'Booth' }));
+  assert.equal(own.panels, true);
+  assert.equal(plain(p.panelsNow())[0].jacks[0].patch, null);
+  assert.equal(plain(p.panelsNow())[0].jacks[2].patch, null);
+});
