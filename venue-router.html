@@ -403,12 +403,19 @@ function deckState(k){
 function deckSpace(k){if(k.remainSec==null)return '';var hrs=k.remainSec/3600;return hrs>=1?Math.round(hrs)+' h of space left':Math.round(k.remainSec/60)+' min of space left'}
 function deckLine(k){var s=deckState(k),sp=deckSpace(k);return s.text+(sp&&k.up!==false?', '+sp:'')}
 function deckChip(o){var k=deckByFeed(o);if(!k)return '';var s=deckState(k);return '<span class="chip '+(s.cls==='rec'?'rec':s.cls)+'">'+esc(deckName(k))+': '+esc(deckLine(k))+'</span>'}
+/* A page left open across an install is still the old page, though the app behind it is new: what it offers and what it
+   says can be out of date. It loads itself again once nothing is being typed or practised. */
+var staleTimer=null;
+function newVersion(v){
+  if(!VERSION||!v||v===VERSION||staleTimer||window.VENUE_TEST)return;
+  say('Venue Router was updated to version '+v+'. This page will load again in a moment.');
+  staleTimer=setInterval(function(){if(mode==='live'&&!inUse())location.reload()},1500)}
 function meta(snap){
   var tz=snap.ties||{};TIE_IN=+tz.routerToSwitcher||0;TIE_OUT=+tz.switcherToRouter||0;
   var nn=snap.names||{};OUT_NAME=nn.out||{};SRC_NAME=nn.src||{};MIX=nn.mix||{};
   COMMON=Array.isArray(snap.common)&&snap.common.length?snap.common.slice():(function(){var a=[];((snap.rtr||{}).inL||[]).forEach(function(l,i){if(a.length<16&&i>=TIE_OUT&&!/^(RTR-IN-\d+|Input \d+)$/.test(l))a.push(i)});return a})();
   var pt=snap.ports||{},pdev=function(d){return {in:(d||{}).in||{},out:(d||{}).out||{}}},prm={};Object.keys(pt.rooms||{}).forEach(function(k){prm[k]=pdev(pt.rooms[k])});
-  PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};VERSION=snap.version||'';UPDATE=snap.update||{latest:'',newer:false,url:'',checked:null,error:''};PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
+  PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};newVersion(snap.version||'');VERSION=snap.version||'';UPDATE=snap.update||{latest:'',newer:false,url:'',checked:null,error:''};PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
   DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];MWSIGN=!!snap.mwSignIn;if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
   /* Two switchers in one room are told apart by model. r.where keeps the plain place for editing. */
   (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];ROOMLINKS=snap.roomLinks||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
