@@ -12,6 +12,7 @@
 // --data says where the saved setup lives. Without it, that is this folder.
 const net = require('net');
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 // The tests swap in a stand-in for the switcher library, because there is no pretend ATEM to connect to.
@@ -560,7 +561,7 @@ function cleanSpaces(raw) {
 
 // What volunteers are allowed to see beyond the spaces themselves.
 const PREFS_FILE = dataFile('prefs.json');
-let prefs = { hideRooms: [], hideFloor: false, hideGear: false };
+let prefs = { hideRooms: [], hideFloor: false, hideGear: false, noUpdateCheck: false };
 try { prefs = { ...prefs, ...JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')) }; } catch (e) {}
 
 // Engineer PIN. Only a salted hash is kept, in auth.json. Without a PIN, Engineer view is open to anyone.
@@ -744,6 +745,48 @@ const GUARDED = ['/normal', '/spaces', '/prefs', '/devices', '/floor-image', '/f
 
 const clients = new Map();
 let lastBody = '', lastJson = null, lastPublic = null, timer = null;
+// Is there a newer version? Once a day, and shortly after starting, the app asks GitHub for the latest release of this
+// project. This is the only thing the app ever asks of anything outside the building. It sends nothing about the
+// venue: the request is a plain read of a public page, with "venue-router" as its name. It can be turned off under
+// Spaces, and VENUE_UPDATE_URL=off turns it off from outside.
+//
+// The app never installs anything by itself. It only reports what it found; on Windows the tray icon can fetch the
+// installer, check it against the SHA-256 that GitHub publishes for it, and start it for a person to approve.
+const UPDATE_URL = process.env.VENUE_UPDATE_URL === undefined ? 'https://api.github.com/repos/willcgage/venue-router/releases/latest' : process.env.VENUE_UPDATE_URL;
+let update = { latest: '', newer: false, url: '', checked: null, asset: null, error: '' }, updateAsked = 0;
+const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+const verNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+function checkUpdate() {
+  return new Promise(resolve => {
+    if (!UPDATE_URL || UPDATE_URL === 'off' || prefs.noUpdateCheck) return resolve(false);
+    let u;
+    try { u = new URL(UPDATE_URL); } catch (e) { return resolve(false); }
+    const fail = why => { update = { ...update, checked: new Date().toISOString(), error: why }; lastBody = ''; changed(); resolve(true); };
+    const q = (u.protocol === 'http:' ? http : https).get(u, { headers: { 'User-Agent': 'venue-router', Accept: 'application/vnd.github+json' }, timeout: 10000 }, res => {
+      let b = ''; res.setEncoding('utf8');
+      res.on('data', d => { if (b.length < 400000) b += d; });
+      res.on('end', () => {
+        try {
+          if (res.statusCode !== 200) throw new Error('status');
+          const j = JSON.parse(b), tag = String(j.tag_name || '');
+          if (!/^v?\d+\.\d+\.\d+$/.test(tag) || j.draft || j.prerelease) throw new Error('release');
+          // The installer for this kind of computer, and only from GitHub itself
+          const want = process.platform === 'win32' ? /-windows-x64-setup\.exe$/ : process.platform === 'darwin' ? (process.arch === 'arm64' ? /-mac-arm64\.pkg$/ : /-mac-x64\.pkg$/) : null;
+          const a = want && (Array.isArray(j.assets) ? j.assets : []).find(x => x && want.test(String(x.name || '')));
+          const sha = a && /^sha256:([0-9a-f]{64})$/.exec(String(a.digest || ''));
+          const onGitHub = v => (typeof v === 'string' && /^https:\/\/github\.com\/willcgage\/venue-router\//.test(v) ? v : '');
+          update = { latest: tag.replace(/^v/i, ''), newer: verNewer(tag, VERSION), url: onGitHub(j.html_url), checked: new Date().toISOString(), error: '',
+            asset: a && sha && onGitHub(a.browser_download_url) ? { name: String(a.name).replace(/[^\w.-]/g, ''), url: a.browser_download_url, sha256: sha[1], size: +a.size || 0 } : null };
+          lastBody = ''; changed(); resolve(true);
+        } catch (e) { fail('GitHub did not give a usable answer.'); }
+      });
+    });
+    q.on('error', () => fail('GitHub could not be reached.'));
+    q.on('timeout', () => q.destroy());
+  });
+}
+setTimeout(checkUpdate, +process.env.VENUE_UPDATE_DELAY_MS || 20000).unref();
+setInterval(checkUpdate, 24 * 60 * 60 * 1000).unref();
 // Which encoder a decoder is showing, as that encoder's id. The decoder's source, or the address its preset points at,
 // is searched for an encoder's NDI name, its given name or its network address; the longest match wins.
 function ndiShows(n) {
@@ -787,6 +830,7 @@ function push() {
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
     ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up, from: ndiShows(n) })), mwSignIn: !!mwAuth,
+    update: { latest: update.latest, newer: update.newer, url: update.url, checked: update.checked, error: update.error },
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
   const body = JSON.stringify(data);
   if (body === lastBody) return;
@@ -1021,6 +1065,22 @@ http.createServer((req, res) => {
     req.on('close', () => clients.delete(res));
     return;
   }
+  // What the tray icon reads: this version, whether a newer one is out, and where its installer is
+  if (url === '/update' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ version: VERSION, off: !!prefs.noUpdateCheck || !UPDATE_URL || UPDATE_URL === 'off', ...update }));
+    return;
+  }
+  // Ask GitHub now, at most once a minute whoever asks
+  if (url === '/update/check' && req.method === 'POST') {
+    const soon = Date.now() - updateAsked < 60000;
+    updateAsked = soon ? updateAsked : Date.now();
+    (soon ? Promise.resolve() : checkUpdate()).then(() => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ version: VERSION, off: !!prefs.noUpdateCheck || !UPDATE_URL || UPDATE_URL === 'off', ...update }));
+    });
+    return;
+  }
   if (url === '/auth' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ pinSet: !!authCfg, ok: !!authCfg && !!sessionOf(req), open: !authCfg && isLocal(req) }));
@@ -1166,9 +1226,10 @@ http.createServer((req, res) => {
       const raw = JSON.parse(buf.toString('utf8')) || {};
       prefs = {
         hideRooms: (Array.isArray(raw.hideRooms) ? raw.hideRooms : []).filter(x => typeof x === 'string' && /^[\w-]{1,40}$/.test(x)).slice(0, 50),
-        hideFloor: !!raw.hideFloor, hideGear: !!raw.hideGear,
+        hideFloor: !!raw.hideFloor, hideGear: !!raw.hideGear, noUpdateCheck: !!raw.noUpdateCheck,
       };
       fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+      if (prefs.noUpdateCheck) update = { latest: '', newer: false, url: '', checked: null, asset: null, error: '' };
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad settings'); });
     return;

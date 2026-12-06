@@ -57,6 +57,12 @@ jobs:
           $cfg = Get-Content "$data\config.json" -Raw | ConvertFrom-Json
           if ($cfg.host -ne '0.0.0.0' -or $cfg.port -ne 8791) { throw "config.json is wrong: $($cfg | ConvertTo-Json -Compress)" }
           if (-not (Get-NetFirewallRule -DisplayName 'Venue Router' -ErrorAction SilentlyContinue)) { throw 'The firewall rule is missing.' }
+          # The icon by the clock: installed, set to start at sign-in, and able to see the app
+          $tray = Join-Path $env:ProgramFiles 'Venue Router\deploy\windows\tray.ps1'
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup\Venue Router icon.lnk")) { throw 'The tray icon is not set to start at sign-in.' }
+          $seen = powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tray -SelfTest | ConvertFrom-Json
+          "Tray self-test: $($seen | ConvertTo-Json -Compress)"
+          if (-not $seen.answering -or $seen.base -ne 'http://localhost:8791/') { throw 'The tray icon could not see the installed app.' }
 
           # Installing again over the top must keep the saved setup and come back up
           Set-Content "$data\spaces.json" '[]'

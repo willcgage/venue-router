@@ -294,8 +294,15 @@ function spaceRoom(){return ROOMS.filter(function(r){return r.id===space})[0]}
 function scopedDests(){var g=grp(space);if(g)return g.dests.slice();if(space!=='all')return [];
   if(role!=='volunteer')return allDests();var a=[];volGroups().forEach(function(x){a=a.concat(x.dests)});return a}
 var history=[],pending=null,toast=null,toastTimer=null,log=[],q='',pq='',named=true,errs={};
-var PREFS={hideRooms:[],hideFloor:false,hideGear:false};
-function setPrefs(p){PREFS={hideRooms:(p&&Array.isArray(p.hideRooms)?p.hideRooms:[]).slice(),hideFloor:!!(p&&p.hideFloor),hideGear:!!(p&&p.hideGear)}}
+var PREFS={hideRooms:[],hideFloor:false,hideGear:false,noUpdateCheck:false},UPDATE={latest:'',newer:false,url:'',checked:null,error:''};
+function setPrefs(p){PREFS={hideRooms:(p&&Array.isArray(p.hideRooms)?p.hideRooms:[]).slice(),hideFloor:!!(p&&p.hideFloor),hideGear:!!(p&&p.hideGear),noUpdateCheck:!!(p&&p.noUpdateCheck)}}
+/* What the page says about a newer version */
+function updateText(){
+  if(PREFS.noUpdateCheck)return 'The app is not checking for a newer version.';
+  if(UPDATE.newer)return 'Version '+UPDATE.latest+' is available. This computer is running '+VERSION+'.';
+  if(UPDATE.error&&!UPDATE.latest)return 'The last check did not work: '+UPDATE.error;
+  if(UPDATE.latest)return 'This is the latest version, '+VERSION+'.';
+  return 'Not checked yet.'}
 var DECKS=[],CONVS=[],MONS=[],NDIS=[],MWSIGN=false;
 /* A Magewell unit, once the app is signed in to it, says whether it is an encoder or a decoder, its NDI name, and for a
    decoder the source it is showing. A decoder's source is matched to an encoder by that NDI name, and an encoder is
@@ -396,7 +403,7 @@ function meta(snap){
   var nn=snap.names||{};OUT_NAME=nn.out||{};SRC_NAME=nn.src||{};MIX=nn.mix||{};
   COMMON=Array.isArray(snap.common)&&snap.common.length?snap.common.slice():(function(){var a=[];((snap.rtr||{}).inL||[]).forEach(function(l,i){if(a.length<16&&i>=TIE_OUT&&!/^(RTR-IN-\d+|Input \d+)$/.test(l))a.push(i)});return a})();
   var pt=snap.ports||{},pdev=function(d){return {in:(d||{}).in||{},out:(d||{}).out||{}}},prm={};Object.keys(pt.rooms||{}).forEach(function(k){prm[k]=pdev(pt.rooms[k])});
-  PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};VERSION=snap.version||'';PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
+  PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};VERSION=snap.version||'';UPDATE=snap.update||{latest:'',newer:false,url:'',checked:null,error:''};PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
   DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];MWSIGN=!!snap.mwSignIn;if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
   /* Two switchers in one room are told apart by model. r.where keeps the plain place for editing. */
   (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];ROOMLINKS=snap.roomLinks||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
@@ -568,7 +575,7 @@ function renderShell(){
   else if(lost)h='<span class="pill bad"><i></i>Server not answering</span>';
   else{var c=conn||{};h=pill('Router',c.rtr)+pill('Switcher',c.sw&&c.mix);ROOMS.forEach(function(x){h+=pill(x.place,x.up!==false)})}
   $('health').innerHTML=h;
-  $('sidefoot').textContent=(LIVE?(mode==='live'?'Live. Nothing here can change a route. Engineers can rename router ports and switcher inputs on the Ports page.':'Sandbox. Changes are pretend and are discarded when you return to Live.'):'Snapshot. Changes are pretend.')+(VERSION?' Version '+VERSION+'.':'')}
+  $('sidefoot').textContent=(LIVE?(mode==='live'?'Live. Nothing here can change a route. Engineers can rename router ports and switcher inputs on the Ports page.':'Sandbox. Changes are pretend and are discarded when you return to Live.'):'Snapshot. Changes are pretend.')+(VERSION?' Version '+VERSION+'.':'')+(LIVE&&UPDATE.newer&&!PREFS.noUpdateCheck?' Version '+UPDATE.latest+' is available.':'')}
 function pill(n,ok){return '<span class="pill '+(ok?'ok':'bad')+'"><i></i>'+esc(n)+(ok?'':' offline')+'</span>'}
 function renderBar(){
   var b=$('bar');
@@ -1571,6 +1578,7 @@ function renderSpaces(){
   h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-floor"'+(PREFS.hideFloor?'':' checked')+'>The floor plan</label>';
   h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-gear"'+(PREFS.hideGear?'':' checked')+'>The router and switcher on the floor plan</label>';
   h+='<p class="note" style="margin-top:12px">Engineers always see everything. '+(ROOMS.length?'Rooms with their own switcher are named in venue.json on the server.':'')+'</p></section>';
+  if(LIVE){h+='<section class="card panel"><h2>Updates'+info('updates','About updates',['Once a day the app asks GitHub, where it is published, whether there is a newer version. It is the only thing the app asks of anything outside the building, and it sends nothing about this venue.','The app never installs anything by itself. On Windows, the Venue Router icon by the clock can fetch the new installer, check it and start it; Windows then asks for permission. On a Mac, download the installer from the release page.','Untick the box to stop the check.'])+'</h2><p class="note" style="margin-bottom:10px">'+esc(updateText())+(UPDATE.checked&&!PREFS.noUpdateCheck?' Last checked '+esc(new Date(UPDATE.checked).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'.':'')+'</p><div class="field"><label class="check"><input type="checkbox" id="pf-update"'+(PREFS.noUpdateCheck?'':' checked')+'>Check once a day for a newer version</label>'+(UPDATE.newer&&UPDATE.url&&!PREFS.noUpdateCheck?'<a class="btn primary" href="'+esc(UPDATE.url)+'" target="_blank" rel="noopener">See version '+esc(UPDATE.latest)+'</a>':'')+(PREFS.noUpdateCheck?'':'<button type="button" class="btn" data-act="update-check">Check now</button>')+'</div></section>'}
   if(LIVE){h+='<section class="card panel"><h2>Protect Engineer view</h2><p class="note" style="margin-bottom:10px">'+(auth.pinSet?'A PIN is set. Engineer view asks for it, and locks again when you switch back to Volunteer.':'No PIN is set, so anyone can open Engineer view and change this setup.')+'</p>';
     h+='<div class="field"><input type="password" id="pin-new" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="4 to 8 digits" aria-label="'+(auth.pinSet?'New PIN':'PIN')+'" style="max-width:170px"><button type="button" class="btn primary" data-act="pin-set">'+(auth.pinSet?'Change PIN':'Set PIN')+'</button>'+(auth.pinSet?'<button type="button" class="btn" data-act="pin-remove">Remove PIN</button>':'')+'</div>';
     if(pinSetErr)h+='<p style="color:var(--bad);font-size:13px;margin-top:6px">'+esc(pinSetErr)+'</p>';
@@ -1882,6 +1890,7 @@ document.addEventListener('click',function(e){
         pinSetErr='';auth.pinSet=true;auth.ok=true;connectES();say('PIN saved. Engineer view now asks for it.');render()}).catch(function(){pinSetErr='The server did not answer. Try again.';render()})}
     else if(a==='pin-remove'){pending={raw:true,yes:'Remove PIN',text:'Remove the PIN? Anyone will be able to open Engineer view and change the setup.',fn:function(){
       fetch('auth/pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:''})}).then(function(r){if(!r.ok)throw 0;auth.pinSet=false;auth.ok=false;connectES();say('PIN removed. Engineer view is open to anyone.');render()}).catch(function(){say('The PIN could not be removed. Try again.','bad')})}};renderBar()}
+    else if(a==='update-check'){say('Asking GitHub…');fetch('update/check',{method:'POST'}).then(function(r){return r.json()}).then(function(u){UPDATE={latest:u.latest||'',newer:!!u.newer,url:u.url||'',checked:u.checked||null,error:u.error||''};say(updateText(),u.error&&!u.latest?'bad':undefined);render()}).catch(function(){say('The server did not answer. Try again.','bad')})}
     else if(a==='mw-remove'){pending={raw:true,yes:'Remove sign-in',text:'Remove the saved Magewell sign-in? The units go back to status only.',fn:function(){mwSave('','','Sign-in removed.')}};renderBar()}
     else if(a==='room-feed'){var rfd=b.dataset;
       if(rfd.op==='rm')devPost({action:'room-feed',id:rfd.id,input:+rfd.port,from:null},'Saved for everyone.');
@@ -1996,6 +2005,7 @@ document.addEventListener('change',function(e){var t=e.target;placeTidy(t);
   else if(t.dataset.prefRoom){var pr2=t.dataset.prefRoom;PREFS.hideRooms=PREFS.hideRooms.filter(function(x){return x!==pr2});if(!t.checked)PREFS.hideRooms.push(pr2);savePrefs()}
   else if(t.id==='pf-floor'){PREFS.hideFloor=!t.checked;savePrefs()}
   else if(t.id==='pf-gear'){PREFS.hideGear=!t.checked;savePrefs()}
+  else if(t.id==='pf-update'){PREFS.noUpdateCheck=!t.checked;savePrefs();render()}
   else if(t.dataset.spName){var sg2=grp(t.dataset.spName),nv=t.value.trim();
     if(!nv){spErr='A space needs a name.';render();return}
     if(GROUPS.some(function(x){return x!==sg2&&x.name.toLowerCase()===nv.toLowerCase()})){spErr='Another space is already called "'+nv+'". Try another name.';render();return}
@@ -2030,6 +2040,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

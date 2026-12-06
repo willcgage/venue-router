@@ -51,7 +51,7 @@ async function startApp({ ports = fixture.ports(), decks = [], rooms = [], ndis 
   const port = await freePort(), base = 'http://127.0.0.1:' + port;
   // The switcher's own protocol has no pretend device, so the server is handed a stand-in for the library that speaks it
   const atemLog = path.join(dir, 'atem-calls.log');
-  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', VENUE_ATEM_MODULE: path.join(__dirname, 'stand-in-atem.js'), VENUE_TEST_ATEM_INPUTS: JSON.stringify(fixture.switcher().inL), VENUE_TEST_ATEM_LOG: atemLog, ...extra };
+  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', VENUE_ATEM_MODULE: path.join(__dirname, 'stand-in-atem.js'), VENUE_TEST_ATEM_INPUTS: JSON.stringify(fixture.switcher().inL), VENUE_TEST_ATEM_LOG: atemLog, VENUE_UPDATE_URL: 'off', ...extra };
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), '--data=' + dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', d => (log += d));

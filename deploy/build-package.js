@@ -76,6 +76,7 @@ function findInnoSetup() {
   if (win) {
     copy(path.join(root, 'deploy', 'windows', 'run.cmd'), path.join(stage, 'run.cmd'));
     copy(path.join(root, 'deploy', 'windows', 'service.ps1'), path.join(stage, 'deploy', 'windows', 'service.ps1'));
+    copy(path.join(root, 'deploy', 'windows', 'tray.ps1'), path.join(stage, 'deploy', 'windows', 'tray.ps1'));
     // Batch files need Windows line endings whatever the checkout used
     const cmd = path.join(stage, 'run.cmd');
     fs.writeFileSync(cmd, fs.readFileSync(cmd, 'utf8').replace(/\r?\n/g, '\r\n'));

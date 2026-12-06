@@ -5,6 +5,8 @@
 ;   - puts the app, its libraries and its own copy of Node.js in Program Files
 ;   - keeps the saved setup apart, in C:\ProgramData\Venue Router, so an update never touches it
 ;   - registers a "Venue Router" task that starts the app with Windows, as the Local Service account
+;   - adds the icon by the clock, started for each person as they sign in, which shows that the app is running
+;     and is where an update is installed from
 ;   - if asked, adds one firewall rule so other devices on the network can open it
 ; Silent install:  VenueRouter-setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/TASKS="network"] [/PORT=8787]
 
@@ -57,8 +59,13 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs i
 [Icons]
 Name: "{group}\Venue Router"; Filename: "{app}\Venue Router.url"
 Name: "{group}\Venue Router log"; Filename: "{commonappdata}\Venue Router\logs\venue-router.log"
+; The icon by the clock: started for whoever signs in, and from the Start menu if it has been hidden
+Name: "{commonstartup}\Venue Router icon"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Comment: "Shows that Venue Router is running"
+Name: "{group}\Venue Router icon"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Comment: "Shows that Venue Router is running"
 
 [Run]
+; The icon by the clock, for the person who ran Setup. After an update started from the icon, this brings it back.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\deploy\windows\tray.ps1"""; WorkingDir: "{app}"; Flags: nowait runasoriginaluser runhidden
 Filename: "{app}\Venue Router.url"; Description: "Open Venue Router now"; Flags: postinstall shellexec nowait skipifsilent
 
 [UninstallRun]

@@ -71,6 +71,10 @@ function Stop-App {
     if ($old) { $p = Read-SavedPort (Join-Path $old 'config.json'); if ($p) { $ports += $p } }
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
   }
+  # The icon by the clock, for everyone signed in, so the new version's icon replaces it
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like '*deploy\windows\tray.ps1*' -and $_.ProcessId -ne $PID } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   # The app's own Node.js, wherever it is in its restart loop
   Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $nodeExe } | Stop-Process -Force -ErrorAction SilentlyContinue
   # An earlier copy that is still holding the port. Only a Node.js process is ever stopped.

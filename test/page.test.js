@@ -713,3 +713,13 @@ test('places already in use are offered, and a near miss or a wrong plate number
   assert.ok(plain(row(rows, 12).checks).includes('Plate number is for port 11'));
   assert.ok(!plain(row(rows, 13).checks).some(c => /Plate number/.test(c)));
 });
+
+test('the page says plainly where the version stands', () => {
+  const at = (update, prefs) => loadPage({ ...fixture.snapshot(), version: '1.2.3', update, prefs: { hideRooms: [], hideFloor: false, hideGear: false, ...prefs } }).updateText();
+  assert.equal(at({ latest: '1.3.0', newer: true, url: 'x', checked: 'now', error: '' }), 'Version 1.3.0 is available. This computer is running 1.2.3.');
+  assert.equal(at({ latest: '1.2.3', newer: false, url: 'x', checked: 'now', error: '' }), 'This is the latest version, 1.2.3.');
+  assert.equal(at({ latest: '', newer: false, url: '', checked: 'now', error: 'GitHub could not be reached.' }), 'The last check did not work: GitHub could not be reached.');
+  assert.equal(at({ latest: '', newer: false, url: '', checked: null, error: '' }), 'Not checked yet.');
+  assert.equal(at({ latest: '1.3.0', newer: true, url: 'x', checked: 'now', error: '' }, { noUpdateCheck: true }), 'The app is not checking for a newer version.');
+  assert.equal(at(undefined), 'Not checked yet.', 'a snapshot from before this was added');
+});

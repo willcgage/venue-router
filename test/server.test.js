@@ -466,3 +466,68 @@ test('the app signs in to Magewell units, only reads, and keeps the sign-in to i
   await app.post('/auth/pin', { pin: '482915' });
   assert.equal((await app.post('/magewell-auth', { user: 'Admin', password: 'right-one' })).status, 401);
 });
+
+test('the app asks once whether there is a newer version, reports it, and can be told not to ask', async t => {
+  // A pretend GitHub: the latest release of the project, with an installer for each kind of computer
+  const asked = [];
+  let tag = 'v99.2.0';
+  const hub = require('http').createServer((req, res) => {
+    asked.push({ url: req.url, agent: req.headers['user-agent'], cookie: req.headers.cookie || '', body: req.method });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ tag_name: tag, draft: false, prerelease: false, html_url: 'https://github.com/willcgage/venue-router/releases/tag/' + tag, assets: [
+      { name: 'VenueRouter-99.2.0-windows-x64-setup.exe', size: 123, digest: 'sha256:' + 'ab'.repeat(32), browser_download_url: 'https://github.com/willcgage/venue-router/releases/download/' + tag + '/VenueRouter-99.2.0-windows-x64-setup.exe' },
+      { name: 'VenueRouter-99.2.0-mac-arm64.pkg', size: 124, digest: 'sha256:' + 'cd'.repeat(32), browser_download_url: 'https://github.com/willcgage/venue-router/releases/download/' + tag + '/VenueRouter-99.2.0-mac-arm64.pkg' },
+      { name: 'VenueRouter-99.2.0-mac-x64.pkg', size: 125, digest: 'sha256:' + 'ef'.repeat(32), browser_download_url: 'https://github.com/willcgage/venue-router/releases/download/' + tag + '/VenueRouter-99.2.0-mac-x64.pkg' },
+      { name: 'evil.exe', size: 1, digest: 'sha256:' + '00'.repeat(32), browser_download_url: 'https://example.com/evil.exe' },
+    ] }));
+  });
+  await new Promise(done => hub.listen(0, '127.0.0.1', done));
+  const app = await startApp({ env: { VENUE_UPDATE_URL: 'http://127.0.0.1:' + hub.address().port + '/latest', VENUE_UPDATE_DELAY_MS: '100' } });
+  t.after(async () => { await app.stop(); await new Promise(done => hub.close(done)); });
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  const state = async () => JSON.parse((await app.get('/update')).text);
+
+  for (let i = 0; i < 40 && !(await state()).latest; i++) await wait(100);
+  let u = await state();
+  assert.equal(u.latest, '99.2.0');
+  assert.equal(u.newer, true);
+  assert.equal(u.off, false);
+  assert.equal(u.url, 'https://github.com/willcgage/venue-router/releases/tag/v99.2.0');
+  // The installer offered is the one for this kind of computer, from the project's own releases, with its SHA-256
+  // There is no installer for Linux, so there none is offered and the newer version is only reported
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    assert.match(u.asset.name, process.platform === 'win32' ? /windows-x64-setup\.exe$/ : /\.pkg$/);
+    assert.match(u.asset.url, /^https:\/\/github\.com\/willcgage\/venue-router\/releases\/download\//);
+    assert.match(u.asset.sha256, /^[0-9a-f]{64}$/);
+  } else assert.equal(u.asset, null);
+  // The feed tells every page, without the installer details
+  await wait(300);   // the feed gathers changes for a moment before sending
+  const f = await app.feed();
+  assert.deepEqual([f.update.latest, f.update.newer, 'asset' in f.update], ['99.2.0', true, false]);
+
+  // What was sent: one plain read, named only "venue-router", carrying nothing about this venue
+  assert.equal(asked.length, 1);
+  assert.deepEqual([asked[0].url, asked[0].agent, asked[0].cookie, asked[0].body], ['/latest', 'venue-router', '', 'GET']);
+
+  // Asking again is allowed, but not more than once a minute
+  tag = 'v0.0.1';
+  let r = await app.post('/update/check', {});
+  assert.equal(JSON.parse(r.text).newer, false, 'an older release is not an update');
+  assert.equal(asked.length, 2);
+  r = await app.post('/update/check', {});
+  assert.equal(asked.length, 2, 'the second ask within a minute goes nowhere');
+
+  // Turned off: nothing more is asked, and what was known is dropped
+  await app.post('/prefs', { hideRooms: [], hideFloor: false, hideGear: false, noUpdateCheck: true });
+  u = await state();
+  assert.deepEqual([u.off, u.latest, u.newer, u.asset], [true, '', false, null]);
+  assert.equal(app.file('prefs.json').noUpdateCheck, true);
+});
+
+test('with the check switched off from outside, nothing is asked at all', async t => {
+  const app = await startApp();
+  t.after(app.stop);
+  const u = JSON.parse((await app.get('/update')).text);
+  assert.deepEqual([u.off, u.latest, u.checked], [true, '', null]);
+  assert.equal(JSON.parse((await app.post('/update/check', {})).text).checked, null);
+});

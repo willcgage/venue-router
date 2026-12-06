@@ -194,6 +194,29 @@ Then carry on from [Set it up](#6-set-it-up).
 
 The version a computer is running is shown at the bottom of the Engineer menu.
 
+### The icon by the clock (Windows)
+
+Venue Router runs in the background, with no window, whether or not anyone is signed in. On Windows the installer also adds a small icon in the notification area, by the clock, for whoever is signed in:
+
+- It is blue while Venue Router is answering, and grey with an amber mark when it is not. An amber mark on a blue icon means a newer version is available.
+- Double-click it, or choose **Open Venue Router**, to open the app in the browser.
+- **Hide this icon** closes the icon only. Venue Router keeps running. The icon comes back at the next sign-in, or from "Venue Router icon" in the Start menu.
+
+The icon is a PowerShell script that Windows already has everything for, so nothing extra is installed. On a computer where Windows is set to run only trusted scripts in full, it cannot draw an icon and leaves quietly; the app is not affected.
+
+### Updates
+
+Once a day, and shortly after it starts, the app asks GitHub whether there is a newer release of this project. This is the only thing the app asks of anything outside your building. It is a plain read of a public page: nothing about your venue is sent. To stop it, untick **Check once a day for a newer version** under Spaces.
+
+When there is a newer version:
+
+- the Engineer menu and the Updates card under Spaces say so, with a link to the release;
+- on Windows the icon by the clock shows a notice, and its menu gains **Install version …**.
+
+**Install version …** downloads the Windows installer from this project's releases, compares its SHA-256 with the one GitHub publishes for that file, and starts it. Windows then asks for permission in the usual way. If the file does not match, it is deleted and nothing is installed. Your setup is kept, as with any update. Venue Router stops for about a minute while it updates, so do not do it during a service.
+
+The app never installs anything by itself, and nothing is installed without someone at the computer agreeing to it. On a Mac, download the new installer from the release page and run it.
+
 Download the newer installer and run it. Your setup is kept.
 
 ### Building the installers
