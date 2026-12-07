@@ -762,10 +762,31 @@ let lastBody = '', lastJson = null, lastPublic = null, timer = null;
 //
 // The app never installs anything by itself. It only reports what it found; on Windows the tray icon can fetch the
 // installer, check it against the SHA-256 that GitHub publishes for it, and start it for a person to approve.
+// What changed in each version, newest first, from the file that ships with the app. Versions newer than this one are
+// left out: the file is written before a version is released.
+const noteText = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+function cleanNotes(list, upTo) {
+  const out = [];
+  for (const n of Array.isArray(list) ? list : []) {
+    if (!n || !/^\d+\.\d+\.\d+$/.test(String(n.version)) || (upTo && verNewer(n.version, upTo))) continue;
+    out.push({ version: String(n.version), date: /^\d{4}-\d\d-\d\d$/.test(String(n.date)) ? String(n.date) : '', summary: noteText(n.summary, 200),
+      changes: (Array.isArray(n.changes) ? n.changes : []).map(c => noteText(c, 400)).filter(Boolean).slice(0, 20) });
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+// The notes published with a release, as plain lines: list marks and headings are dropped, and so is anything that is
+// only a link. They are shown as text and never as a page.
+function releaseLines(body) {
+  return String(body == null ? '' : body).split(/\r?\n/).map(l => noteText(l.replace(/^\s*(?:[-*+]|#{1,6})\s+/, ''), 400))
+    .filter(l => l && !/^\**(full changelog|what's changed)\b/i.test(l) && !/^https?:\/\/\S+$/i.test(l)).slice(0, 20);
+}
 const UPDATE_URL = process.env.VENUE_UPDATE_URL === undefined ? 'https://api.github.com/repos/willcgage/venue-router/releases/latest' : process.env.VENUE_UPDATE_URL;
-let update = { latest: '', newer: false, url: '', checked: null, asset: null, error: '' }, updateAsked = 0;
+let update = { latest: '', newer: false, url: '', checked: null, asset: null, notes: [], error: '' }, updateAsked = 0;
 const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
 const verNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+let RELEASE_NOTES = [];
+try { RELEASE_NOTES = cleanNotes(JSON.parse(fs.readFileSync(path.join(__dirname, 'release-notes.json'), 'utf8')), VERSION); } catch (e) {}
 function checkUpdate() {
   return new Promise(resolve => {
     if (!UPDATE_URL || UPDATE_URL === 'off' || prefs.noUpdateCheck) return resolve(false);
@@ -785,7 +806,7 @@ function checkUpdate() {
           const a = want && (Array.isArray(j.assets) ? j.assets : []).find(x => x && want.test(String(x.name || '')));
           const sha = a && /^sha256:([0-9a-f]{64})$/.exec(String(a.digest || ''));
           const onGitHub = v => (typeof v === 'string' && /^https:\/\/github\.com\/willcgage\/venue-router\//.test(v) ? v : '');
-          update = { latest: tag.replace(/^v/i, ''), newer: verNewer(tag, VERSION), url: onGitHub(j.html_url), checked: new Date().toISOString(), error: '',
+          update = { latest: tag.replace(/^v/i, ''), newer: verNewer(tag, VERSION), url: onGitHub(j.html_url), checked: new Date().toISOString(), error: '', notes: releaseLines(j.body),
             asset: a && sha && onGitHub(a.browser_download_url) ? { name: String(a.name).replace(/[^\w.-]/g, ''), url: a.browser_download_url, sha256: sha[1], size: +a.size || 0 } : null };
           lastBody = ''; changed(); resolve(true);
         } catch (e) { fail('GitHub did not give a usable answer.'); }
@@ -840,7 +861,7 @@ function push() {
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
     ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up, from: ndiShows(n) })), mwSignIn: !!mwAuth,
-    update: { latest: update.latest, newer: update.newer, url: update.url, checked: update.checked, error: update.error },
+    update: { latest: update.latest, newer: update.newer, url: update.url, checked: update.checked, error: update.error, notes: update.newer ? update.notes || [] : [] },
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
   const body = JSON.stringify(data);
   if (body === lastBody) return;
@@ -1081,6 +1102,12 @@ http.createServer((req, res) => {
     return;
   }
   // What the tray icon reads: this version, whether a newer one is out, and where its installer is
+  // What changed in this version and the ones before it. It is the same for everyone and says nothing about the venue.
+  if (url === '/release-notes' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ version: VERSION, notes: RELEASE_NOTES }));
+    return;
+  }
   if (url === '/update' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ version: VERSION, off: !!prefs.noUpdateCheck || !UPDATE_URL || UPDATE_URL === 'off', ...update }));

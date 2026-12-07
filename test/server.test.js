@@ -474,7 +474,8 @@ test('the app asks once whether there is a newer version, reports it, and can be
   const hub = require('http').createServer((req, res) => {
     asked.push({ url: req.url, agent: req.headers['user-agent'], cookie: req.headers.cookie || '', body: req.method });
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ tag_name: tag, draft: false, prerelease: false, html_url: 'https://github.com/willcgage/venue-router/releases/tag/' + tag, assets: [
+    res.end(JSON.stringify({ tag_name: tag, draft: false, prerelease: false, html_url: 'https://github.com/willcgage/venue-router/releases/tag/' + tag,
+      body: 'Faster things.\r\n\r\n- First change\n* Second change\n\n## A heading\n**Full Changelog**: https://github.com/x/y/compare/a...b\nhttps://example.com/only-a-link\n<script>x</script>', assets: [
       { name: 'VenueRouter-99.2.0-windows-x64-setup.exe', size: 123, digest: 'sha256:' + 'ab'.repeat(32), browser_download_url: 'https://github.com/willcgage/venue-router/releases/download/' + tag + '/VenueRouter-99.2.0-windows-x64-setup.exe' },
       { name: 'VenueRouter-99.2.0-mac-arm64.pkg', size: 124, digest: 'sha256:' + 'cd'.repeat(32), browser_download_url: 'https://github.com/willcgage/venue-router/releases/download/' + tag + '/VenueRouter-99.2.0-mac-arm64.pkg' },
       { name: 'VenueRouter-99.2.0-mac-x64.pkg', size: 125, digest: 'sha256:' + 'ef'.repeat(32), browser_download_url: 'https://github.com/willcgage/venue-router/releases/download/' + tag + '/VenueRouter-99.2.0-mac-x64.pkg' },
@@ -500,10 +501,19 @@ test('the app asks once whether there is a newer version, reports it, and can be
     assert.match(u.asset.url, /^https:\/\/github\.com\/willcgage\/venue-router\/releases\/download\//);
     assert.match(u.asset.sha256, /^[0-9a-f]{64}$/);
   } else assert.equal(u.asset, null);
+  // What the new version changes comes as plain lines: list marks and headings dropped, links alone and GitHub's own footer left out
+  assert.deepEqual(u.notes, ['Faster things.', 'First change', 'Second change', 'A heading', '<script>x</script>']);
   // The feed tells every page, without the installer details
   await wait(300);   // the feed gathers changes for a moment before sending
   const f = await app.feed();
   assert.deepEqual([f.update.latest, f.update.newer, 'asset' in f.update], ['99.2.0', true, false]);
+  assert.deepEqual(f.update.notes, u.notes);
+
+  // What changed in the versions already installed, newest first and never ahead of the version that is running
+  const rn = JSON.parse((await app.get('/release-notes')).text);
+  assert.equal(rn.version, require('../package.json').version);
+  assert.equal(rn.notes[0].version, rn.version);
+  assert.ok(rn.notes.length > 5 && rn.notes.every(n => n.summary && n.changes.length));
 
   // What was sent: one plain read, named only "venue-router", carrying nothing about this venue
   assert.equal(asked.length, 1);

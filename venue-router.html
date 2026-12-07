@@ -418,7 +418,7 @@ function meta(snap){
   var nn=snap.names||{};OUT_NAME=nn.out||{};SRC_NAME=nn.src||{};MIX=nn.mix||{};
   COMMON=Array.isArray(snap.common)&&snap.common.length?snap.common.slice():(function(){var a=[];((snap.rtr||{}).inL||[]).forEach(function(l,i){if(a.length<16&&i>=TIE_OUT&&!/^(RTR-IN-\d+|Input \d+)$/.test(l))a.push(i)});return a})();
   var pt=snap.ports||{},pdev=function(d){return {in:(d||{}).in||{},out:(d||{}).out||{}}},prm={};Object.keys(pt.rooms||{}).forEach(function(k){prm[k]=pdev(pt.rooms[k])});
-  PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};newVersion(snap.version||'');VERSION=snap.version||'';UPDATE=snap.update||{latest:'',newer:false,url:'',checked:null,error:''};PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
+  PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};newVersion(snap.version||'');VERSION=snap.version||'';noteVersion();UPDATE=snap.update||{latest:'',newer:false,url:'',checked:null,error:'',notes:[]};PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
   DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];MWSIGN=!!snap.mwSignIn;if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
   /* Two switchers in one room are told apart by model. r.where keeps the plain place for editing. */
   (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];ROOMLINKS=snap.roomLinks||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
@@ -573,7 +573,7 @@ function roomTrace(r,o,plumb,seen){
 /* ---------- shell ---------- */
 function renderShell(){
   var g=view==='room'?grp(roomId):null,r=view==='room'&&!g?ROOMS.filter(function(x){return x.id===roomId})[0]:null;
-  var titles={overview:['Overview','Is everything showing what it should?'],map:['System map','Every screen, and where its picture comes from. Select one to follow its path.'],floor:['Floor plan','Where each screen is in the building, and what it is showing.'],path:['Signal path','Follow a picture from its source to a screen.'],patch:['Full patch','Every router output and what feeds it.'],cabling:['Cabling','Each router port and its whole run on one row: panel, plate, what it ends at, and where.'],panels:['Patch panels','What is patched where in the rack, and which jacks are open.'],ports:['Ports','What each router port is for: its plate, what is plugged in, and the name it should carry.'],devices:['Devices','Add, find and place the routers and switchers the app watches.'],spaces:['Spaces','Name the rooms and choose which screens belong to each.']};
+  var titles={overview:['Overview','Is everything showing what it should?'],map:['System map','Every screen, and where its picture comes from. Select one to follow its path.'],floor:['Floor plan','Where each screen is in the building, and what it is showing.'],path:['Signal path','Follow a picture from its source to a screen.'],patch:['Full patch','Every router output and what feeds it.'],cabling:['Cabling','Each router port and its whole run on one row: panel, plate, what it ends at, and where.'],panels:['Patch panels','What is patched where in the rack, and which jacks are open.'],ports:['Ports','What each router port is for: its plate, what is plugged in, and the name it should carry.'],devices:['Devices','Add, find and place the routers and switchers the app watches.'],spaces:['Spaces','Name the rooms and choose which screens belong to each.'],notes:['Release notes','What changed in each version of Venue Router.']};
   var t=view==='room'?[g?g.name:r?r.place:'Room',g?'Tap a screen, then choose what it should show.':'This room has its own switcher. Watch only.']:titles[view];
   if(space!=='all'&&!grp(space)&&!spaceRoom())space='all';
   var sp=$('space'),sig=GROUPS.map(function(x){return x.id}).concat(ROOMS.map(function(x){return x.id})).join(',');
@@ -591,8 +591,53 @@ function renderShell(){
   else if(lost)h='<span class="pill bad"><i></i>Server not answering</span>';
   else{var c=conn||{};h=pill('Router',c.rtr)+pill('Switcher',c.sw&&c.mix);ROOMS.forEach(function(x){h+=pill(x.place,x.up!==false)})}
   $('health').innerHTML=h;
-  $('sidefoot').textContent=(LIVE?(mode==='live'?'Live. Nothing here can change a route. Engineers can rename router ports and switcher inputs on the Ports page.':'Sandbox. Changes are pretend and are discarded when you return to Live.'):'Snapshot. Changes are pretend.')+(VERSION?' Version '+VERSION+'.':'')+(LIVE&&UPDATE.newer&&!PREFS.noUpdateCheck?' Version '+UPDATE.latest+' is available.':'')}
+  $('sidefoot').innerHTML=esc((LIVE?(mode==='live'?'Live. Nothing here can change a route. Engineers can rename router ports and switcher inputs on the Ports page.':'Sandbox. Changes are pretend and are discarded when you return to Live.'):'Snapshot. Changes are pretend.')+(VERSION?' Version '+VERSION+'.':'')+(LIVE&&UPDATE.newer&&!PREFS.noUpdateCheck?' Version '+UPDATE.latest+' is available.':''))+(LIVE&&VERSION?' <button type="button" class="linkbtn" style="color:inherit;font-size:inherit" data-nav="notes">Release notes</button>':'')}
 function pill(n,ok){return '<span class="pill '+(ok?'ok':'bad')+'"><i></i>'+esc(n)+(ok?'':' offline')+'</span>'}
+/* ---------- release notes ---------- */
+/* What changed in each version. The list ships with the app and is fetched when the page is first opened; what a newer
+   version will change comes with the update check. Both are shown as plain text. */
+var NOTES=null,notesErr='',notesAsked=false;
+function loadNotes(){
+  if(notesAsked||!LIVE)return;notesAsked=true;
+  fetch('release-notes').then(function(r){if(!r.ok)throw new Error('status');return r.json()}).then(function(j){NOTES=Array.isArray(j.notes)?j.notes:[];notesErr='';if(view==='notes')render()})
+    .catch(function(){notesAsked=false;notesErr='The release notes could not be read from the server.';if(view==='notes')render()})}
+function noteDate(d){var m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(d||'');return m?new Date(+m[1],+m[2]-1,+m[3]).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'}):''}
+function noteCard(n,tag){
+  var h='<section class="card panel"><h2>Version '+esc(n.version)+(tag?' <span class="chip '+tag[1]+'">'+esc(tag[0])+'</span>':'')+'</h2>'+(n.date?'<p class="note">'+esc(noteDate(n.date))+'</p>':'');
+  if(n.summary)h+='<p style="margin:6px 0;font-weight:600">'+esc(n.summary)+'</p>';
+  if(n.changes&&n.changes.length)h+='<ul class="finds">'+n.changes.map(function(c){return '<li>'+esc(c)+'</li>'}).join('')+'</ul>';
+  return h+'</section>'}
+/* notes, update and version are given only by the tests; the page itself uses what it has */
+function notesHtml(notes,upd,ver){
+  notes=notes===undefined?NOTES:notes;upd=upd||UPDATE;ver=ver===undefined?VERSION:ver;var h='';
+  if(upd.newer&&upd.latest&&!PREFS.noUpdateCheck){
+    var lines=Array.isArray(upd.notes)?upd.notes:[];
+    h+='<section class="card hero info"><div class="state"><div class="big">Version '+esc(upd.latest)+' is available</div><p>This computer is running '+esc(ver)+'. This is what the new version will change.</p></div></section>';
+    h+='<section class="card panel"><h2>Coming in version '+esc(upd.latest)+' <span class="chip brand">Not installed yet</span></h2>';
+    if(lines.length)h+='<p style="margin:6px 0;font-weight:600">'+esc(lines[0])+'</p>'+(lines.length>1?'<ul class="finds">'+lines.slice(1).map(function(c){return '<li>'+esc(c)+'</li>'}).join('')+'</ul>':'');
+    else h+='<p class="note">No notes were published with this version.</p>';
+    h+='<p class="note" style="margin-top:10px">To install it on Windows, use the Venue Router icon by the clock on the computer that runs Venue Router. It stops for about a minute while it updates, so do not do it during a service. Your setup is kept.</p>';
+    if(String(upd.url||'').indexOf('https://github.com/')===0)h+='<div class="field" style="margin-top:10px"><a class="btn" href="'+esc(upd.url)+'" target="_blank" rel="noopener">Open the download page</a></div>';
+    h+='</section>'}
+  if(!notes){h+='<p class="'+(notesErr?'note':'empty')+'">'+esc(notesErr||(LIVE?'Reading the release notes...':'Release notes need the live server.'))+'</p>';return h}
+  if(!notes.length){h+='<p class="empty">No release notes came with this version.</p>';return h}
+  notes.forEach(function(n,i){h+=noteCard(n,n.version===ver?['Running now','ok']:null);if(i===0&&notes.length>1)h+='<h2 style="margin:18px 0 6px;font-size:14px">Earlier versions</h2>'});
+  return h}
+function renderNotes(){loadNotes();$('main').innerHTML=notesHtml()}
+
+/* After an update the banner says so once, with a way to see what changed. The version this browser last saw is kept;
+   a browser seeing the app for the first time is told nothing. */
+var updFrom='';
+function sawVersion(){try{localStorage.setItem('vr-version-seen',VERSION)}catch(e){}updFrom=''}
+function noteVersion(){
+  if(!LIVE||!VERSION||window.VENUE_TEST)return;var seen='';
+  try{seen=localStorage.getItem('vr-version-seen')||''}catch(e){}
+  if(!seen)sawVersion();else if(seen!==VERSION)updFrom=seen}
+/* live, who and from are given only by the tests */
+function updatedNoticeHtml(live,who,from){
+  from=from===undefined?updFrom:from;
+  if(!(live===undefined?LIVE:live)||(who||role)!=='engineer'||!from||!VERSION||from===VERSION)return '';
+  return '<span>Venue Router was updated to version '+esc(VERSION)+'. It was '+esc(from)+'.</span><button type="button" data-act="upd-changed">See what changed</button><button type="button" data-act="upd-seen">Dismiss</button>'}
 /* A newer version is said in a banner across the very top of the window in Engineer view, above the menu and the page, not only in the small print and under Spaces. Volunteers
    are not told: there is nothing they can do about it. Dismissing it is for that version, in this browser. */
 var updSeen='';try{updSeen=localStorage.getItem('vr-update-dismissed')||''}catch(e){}
@@ -600,11 +645,11 @@ var updSeen='';try{updSeen=localStorage.getItem('vr-update-dismissed')||''}catch
 function updateNotice(live,who){return !!((live===undefined?LIVE:live)&&(who||role)==='engineer'&&UPDATE.newer&&UPDATE.latest&&!PREFS.noUpdateCheck&&updSeen!==UPDATE.latest)}
 function updateNoticeHtml(live,who){
   if(!updateNotice(live,who))return '';
-  var link=String(UPDATE.url||'').indexOf('https://github.com/')===0?'<a href="'+esc(UPDATE.url)+'" target="_blank" rel="noopener">See what is new</a>':'';
+  var link='<button type="button" data-nav="notes">See what is new</button>';
   return '<span>Version '+esc(UPDATE.latest)+' is available; this computer is running '+esc(VERSION)+'. Install it from the Venue Router icon by the clock, not during a service.</span>'+link+'<button type="button" data-act="upd-dismiss">Dismiss</button>'}
 /* The page below is as tall as the window; with the banner above it, it gives up the banner's height, so nothing is pushed off the bottom */
 function fitUpdBar(){var b=$('updbar'),s=document.querySelector('.shell');if(s&&s.style)s.style.minHeight=b.hidden?'':'calc(100% - '+(b.offsetHeight||0)+'px)'}
-function renderUpdBar(){var b=$('updbar'),h=updateNoticeHtml();b.hidden=!h;b.innerHTML=h;fitUpdBar()}
+function renderUpdBar(){var b=$('updbar'),h=updatedNoticeHtml()||updateNoticeHtml();b.hidden=!h;b.innerHTML=h;fitUpdBar()}
 window.addEventListener('resize',fitUpdBar);
 function renderBar(){
   var b=$('bar');
@@ -1797,7 +1842,7 @@ function renderSpaces(){
   h+='<label class="check" style="margin-top:8px"><input type="checkbox" id="pf-gear"'+(PREFS.hideGear?'':' checked')+'>The router and switcher on the floor plan</label>';
   h+='<p class="note" style="margin-top:12px">Engineers always see everything. '+(ROOMS.length?'Rooms with their own switcher are named in venue.json on the server.':'')+'</p></section>';
   h+=roomsCardHtml();
-  if(LIVE){h+='<section class="card panel"><h2>Updates'+info('updates','About updates',['Once a day the app asks GitHub, where it is published, whether there is a newer version. It is the only thing the app asks of anything outside the building, and it sends nothing about this venue.','The app never installs anything by itself. On Windows, the Venue Router icon by the clock can fetch the new installer, check it and start it; Windows then asks for permission. On a Mac, download the installer from the release page.','Untick the box to stop the check.'])+'</h2><p class="note" style="margin-bottom:10px">'+esc(updateText())+(UPDATE.checked&&!PREFS.noUpdateCheck?' Last checked '+esc(new Date(UPDATE.checked).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'.':'')+'</p><div class="field"><label class="check"><input type="checkbox" id="pf-update"'+(PREFS.noUpdateCheck?'':' checked')+'>Check once a day for a newer version</label>'+(UPDATE.newer&&UPDATE.url&&!PREFS.noUpdateCheck?'<a class="btn primary" href="'+esc(UPDATE.url)+'" target="_blank" rel="noopener">See version '+esc(UPDATE.latest)+'</a>':'')+(PREFS.noUpdateCheck?'':'<button type="button" class="btn" data-act="update-check">Check now</button>')+'</div></section>'}
+  if(LIVE){h+='<section class="card panel"><h2>Updates'+info('updates','About updates',['Once a day the app asks GitHub, where it is published, whether there is a newer version. It is the only thing the app asks of anything outside the building, and it sends nothing about this venue.','The app never installs anything by itself. On Windows, the Venue Router icon by the clock can fetch the new installer, check it and start it; Windows then asks for permission. On a Mac, download the installer from the release page.','Untick the box to stop the check.'])+'</h2><p class="note" style="margin-bottom:10px">'+esc(updateText())+(UPDATE.checked&&!PREFS.noUpdateCheck?' Last checked '+esc(new Date(UPDATE.checked).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}))+'.':'')+'</p><div class="field"><label class="check"><input type="checkbox" id="pf-update"'+(PREFS.noUpdateCheck?'':' checked')+'>Check once a day for a newer version</label>'+(UPDATE.newer&&UPDATE.url&&!PREFS.noUpdateCheck?'<a class="btn primary" href="'+esc(UPDATE.url)+'" target="_blank" rel="noopener">See version '+esc(UPDATE.latest)+'</a>':'')+(PREFS.noUpdateCheck?'':'<button type="button" class="btn" data-act="update-check">Check now</button>')+'<button type="button" class="btn" data-nav="notes">Release notes</button></div></section>'}
   if(LIVE){h+='<section class="card panel"><h2>Protect Engineer view</h2><p class="note" style="margin-bottom:10px">'+(auth.pinSet?'A PIN is set. Engineer view asks for it, and locks again when you switch back to Volunteer.':'No PIN is set, so anyone can open Engineer view and change this setup.')+'</p>';
     h+='<div class="field"><input type="password" id="pin-new" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="4 to 8 digits" aria-label="'+(auth.pinSet?'New PIN':'PIN')+'" style="max-width:170px"><button type="button" class="btn primary" data-act="pin-set">'+(auth.pinSet?'Change PIN':'Set PIN')+'</button>'+(auth.pinSet?'<button type="button" class="btn" data-act="pin-remove">Remove PIN</button>':'')+'</div>';
     if(pinSetErr)h+='<p style="color:var(--bad);font-size:13px;margin-top:6px">'+esc(pinSetErr)+'</p>';
@@ -1985,7 +2030,7 @@ function render(){
   if(simple&&space!=='all'&&((grp(space)&&grp(space).hidden)||PREFS.hideRooms.indexOf(space)>=0))space='all';
   renderShell();
   if(simple){if(view==='floor'){renderFloor();$('main').insertAdjacentHTML('afterbegin','<div><button type="button" class="btn lg" data-nav="overview">Back</button></div>')}else{renderSimple();if(space==='all'&&!pinAsk){var nft=$('main').querySelector('.s-foot'),nh=ndiDisplaysHtml(true);if(nh){if(nft&&nft.insertAdjacentHTML)nft.insertAdjacentHTML('beforebegin',nh);else $('main').insertAdjacentHTML('beforeend',nh)}}}}
-  else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='cabling')renderCabling();else if(view==='spaces')renderSpaces();else renderDevices();
+  else if(view==='overview'){renderOverview();if(space==='all')$('main').insertAdjacentHTML('beforeend',ndiDisplaysHtml(false))}else if(view==='room')renderRoom();else if(view==='map')renderMap();else if(view==='floor')renderFloor();else if(view==='patch')renderPatch();else if(view==='ports')renderPorts();else if(view==='panels')renderPanels();else if(view==='cabling')renderCabling();else if(view==='spaces')renderSpaces();else if(view==='notes')renderNotes();else renderDevices();
   renderBar();
   placeHelp();
   placeSplitUi();
@@ -2155,6 +2200,8 @@ document.addEventListener('click',function(e){
     else if(a==='room-rm'){PREFS.roomNames=roomList().filter(function(r){return r!==b.dataset.r});if(!PREFS.roomNames.length)say('The list is empty, so it is worked out from the places in use again.');savePrefs();render()}
     else if(a==='room-add-from'){var rf=$(b.dataset.for);if(rf&&roomAdd(rf.value)){delete placeOther[rf.id];render()}}
     else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
+    else if(a==='upd-changed'){sawVersion();go('notes')}
+    else if(a==='upd-seen'){sawVersion();render()}
     else if(a==='upd-dismiss'){updSeen=UPDATE.latest;try{localStorage.setItem('vr-update-dismissed',updSeen)}catch(e4){}render()}
     else if(a==='guide-hide'||a==='guide-show'){guideSet(b.dataset.page,a==='guide-hide');render();var gb=document.querySelector('.guide [data-page="'+b.dataset.page+'"]');if(gb)gb.focus()}
     else if(a==='cab-save'){cabSave(false)}
@@ -2335,10 +2382,10 @@ function connectES(){
   es.onmessage=function(e){lost=false;var snap=JSON.parse(e.data);if(mode==='live'){load(snap);latest=snap;liveRender()}else{latest=snap;conn=snap.conn;meta(snap);renderShell()}};
   es.onerror=function(){lost=true;renderShell()}}
 if(LIVE){connectES();window.fetch('auth').then(function(r){return r.json()}).then(function(j){auth.pinSet=!!j.pinSet;auth.ok=!!j.ok;auth.open=!!j.open;render()}).catch(function(){})}
-function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room-')===0){view='room';roomId=h.slice(5)}else if(['overview','map','floor','path','patch','ports','panels','cabling','devices','spaces'].indexOf(h)>=0)view=h==='path'?'map':h;render()}
+function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room-')===0){view='room';roomId=h.slice(5)}else if(['overview','map','floor','path','patch','ports','panels','cabling','devices','spaces','notes'].indexOf(h)>=0)view=h==='path'?'map':h;render()}
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabFlowHtml:cabFlowHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabFlowHtml:cabFlowHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

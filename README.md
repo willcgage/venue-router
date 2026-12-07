@@ -207,13 +207,24 @@ The icon is only a view of the app. The app itself is started by Windows as a ba
 
 The icon is a PowerShell script that Windows already has everything for, so nothing extra is installed. On a computer where Windows is set to run only trusted scripts in full, it cannot draw an icon and leaves quietly; the app is not affected.
 
+### Release notes
+
+The **Release notes** page says what changed in each version, newest first, with the one that is running marked. Open it from the small print under the Engineer menu, or from the Updates card under Spaces.
+
+- When a newer version is available, its notes come first, marked "Not installed yet", so you can read what will change before installing.
+- After an update, a banner in Engineer view says which version is now running, with **See what changed**. A browser that has never opened the app before is told nothing.
+
+The notes for installed versions ship with the app, in `release-notes.json`. The notes for a newer version come with the daily update check, from that version's release on GitHub. Both are shown as plain text.
+
+For anyone releasing a version: add an entry to `release-notes.json` first. The release step publishes that entry as the release's text, and stops if there is none.
+
 ### Updates
 
 Once a day, and shortly after it starts, the app asks GitHub whether there is a newer release of this project. This is the only thing the app asks of anything outside your building. It is a plain read of a public page: nothing about your venue is sent. To stop it, untick **Check once a day for a newer version** under Spaces.
 
 When there is a newer version:
 
-- a banner across the very top of the window in Engineer view says so, with a link to the release. **Dismiss** puts it away for that version, in that browser. Volunteers are not shown it;
+- a banner across the very top of the window in Engineer view says so. **See what is new** opens the Release notes page, which shows what the new version will change before you install it. **Dismiss** puts the banner away for that version, in that browser. Volunteers are not shown it;
 - the small print under the Engineer menu and the Updates card under Spaces say so too, whether or not the banner was dismissed;
 - on Windows the icon by the clock shows a notice, and its menu gains **Install version …**.
 

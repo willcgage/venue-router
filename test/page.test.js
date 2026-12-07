@@ -922,14 +922,77 @@ test('a newer version is said at the top of Engineer view, and nowhere a volunte
   const h = p.updateNoticeHtml(true, 'engineer');
   assert.ok(h.includes('Version 1.1.0 is available'));
   assert.ok(h.includes('this computer is running 1.0.0'));
-  assert.ok(h.includes('href="https://github.com/example/app/releases/tag/v1.1.0"'));
+  // "See what is new" opens the notes page inside the app, not another site
+  assert.ok(h.includes('data-nav="notes"') && !h.includes('href='));
   assert.match(h, /data-act="upd-dismiss"/);
   // No newer version, or checking switched off: nothing
   const none = loadPage({ ...snap, update: { ...snap.update, newer: false } });
   assert.equal(none.updateNoticeHtml(true, 'engineer'), '');
   const off = loadPage({ ...snap, prefs: { ...(snap.prefs || {}), noUpdateCheck: true } });
   assert.equal(off.updateNoticeHtml(true, 'engineer'), '');
-  // An address that is not the project's page is never made into a link
-  const odd = loadPage({ ...snap, update: { ...snap.update, url: 'javascript:alert(1)' } });
-  assert.ok(odd.updateNoticeHtml(true, 'engineer').includes('1.1.0') && !odd.updateNoticeHtml(true, 'engineer').includes('href='));
+});
+
+test('the release notes page says what a new version will change, and what each installed version changed', () => {
+  const snap = fixture.snapshot();
+  snap.version = '1.1.0';
+  const p = loadPage(snap);
+  const notes = [
+    { version: '1.1.0', date: '2026-02-03', summary: 'Second.', changes: ['A <b>bold</b> claim', 'Another'] },
+    { version: '1.0.0', date: '2026-01-02', summary: 'First.', changes: ['It began'] },
+  ];
+  const none = { latest: '1.1.0', newer: false, url: '', notes: [] };
+  let h = p.notesHtml(notes, none, '1.1.0');
+  // Newest first, the running one marked, and nothing about a version to come
+  assert.ok(h.indexOf('Version 1.1.0') < h.indexOf('Version 1.0.0'));
+  assert.match(h, /Version 1\.1\.0 <span class="chip ok">Running now<\/span>/);
+  assert.ok(h.includes('Earlier versions') && !h.includes('Coming in version'));
+  // What is written in the notes is shown as text, never as a page
+  assert.ok(h.includes('A &lt;b&gt;bold&lt;/b&gt; claim') && !h.includes('<b>bold</b>'));
+
+  // A newer version: its notes come first, marked as not installed
+  const newer = { latest: '1.2.0', newer: true, url: 'https://github.com/example/app/releases/tag/v1.2.0', notes: ['Third.', 'Does a new thing', '<script>x</script>'] };
+  h = p.notesHtml(notes, newer, '1.1.0');
+  assert.ok(h.indexOf('Coming in version 1.2.0') < h.indexOf('Version 1.1.0 <span'));
+  assert.ok(h.includes('Not installed yet') && h.includes('Third.') && h.includes('<li>Does a new thing</li>'));
+  assert.ok(h.includes('&lt;script&gt;') && !h.includes('<script>'));
+  assert.ok(h.includes('href="https://github.com/example/app/releases/tag/v1.2.0"'));
+  // An address that is not the project's page is never made into a link; a version with no notes says so
+  h = p.notesHtml(notes, { ...newer, url: 'javascript:alert(1)', notes: [] }, '1.1.0');
+  assert.ok(!h.includes('href=') && h.includes('No notes were published with this version.'));
+  // Before the list has arrived, and with none at all
+  assert.ok(p.notesHtml(null, none, '1.1.0').includes('Release notes need the live server.'));
+  assert.ok(p.notesHtml([], none, '1.1.0').includes('No release notes came with this version.'));
+});
+
+test('after an update the banner says so to an engineer, once there is an older version to compare with', () => {
+  const snap = fixture.snapshot();
+  snap.version = '1.1.0';
+  const p = loadPage(snap);
+  const h = p.updatedNoticeHtml(true, 'engineer', '1.0.0');
+  assert.ok(h.includes('Venue Router was updated to version 1.1.0. It was 1.0.0.'));
+  assert.ok(h.includes('data-act="upd-changed"') && h.includes('data-act="upd-seen"'));
+  // Not to a volunteer, not in a snapshot file, and not when nothing changed or nothing was seen before
+  assert.equal(p.updatedNoticeHtml(true, 'volunteer', '1.0.0'), '');
+  assert.equal(p.updatedNoticeHtml(false, 'engineer', '1.0.0'), '');
+  assert.equal(p.updatedNoticeHtml(true, 'engineer', '1.1.0'), '');
+  assert.equal(p.updatedNoticeHtml(true, 'engineer', ''), '');
+});
+
+test('the notes file has an entry for this version, newest first, and makes the text of a release', () => {
+  const path = require('path'), fs = require('fs');
+  const notes = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'release-notes.json'), 'utf8'));
+  const version = require('../package.json').version;
+  assert.ok(notes.some(n => n.version === version), 'release-notes.json has no entry for ' + version);
+  const num = v => v.split('.').map(Number).reduce((a, n) => a * 1000 + n, 0);
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    assert.match(n.version, /^\d+\.\d+\.\d+$/);
+    assert.match(n.date, /^\d{4}-\d\d-\d\d$/, n.version + ' has a date');
+    assert.ok(n.summary && n.summary.length <= 200, n.version + ' has a short summary');
+    assert.ok(Array.isArray(n.changes) && n.changes.length >= 1 && n.changes.length <= 20 && n.changes.every(c => c && c.length <= 400), n.version + ' has changes');
+    if (i) assert.ok(num(notes[i - 1].version) > num(n.version), n.version + ' comes after a newer version');
+  }
+  const { bodyFor } = require('../deploy/release-body.js');
+  assert.equal(bodyFor([{ version: '2.0.0', summary: 'Big.', changes: ['One', 'Two'] }], 'v2.0.0'), 'Big.\n\n- One\n- Two\n');
+  assert.equal(bodyFor(notes, 'v0.0.0'), null);
 });

@@ -148,10 +148,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: packages
           merge-multiple: true
+      # The release says what changed, in the same words the app shows. No notes for this version stops the release.
+      - name: Write the release notes
+        run: node deploy/release-body.js "${{ github.ref_name }}" > release-body.md && cat release-body.md
       - name: Attach the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,7 +168,7 @@ jobs:
           attached() { gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.state == "uploaded") | .name' | grep -qxF "$1"; }
           for try in 1 2 3 4 5; do
             exists && break
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Venue Router $TAG" --generate-notes || true
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Venue Router $TAG" --notes-file release-body.md || true
             exists && break
             [ "$try" = 5 ] && { echo "Could not create the release."; exit 1; }
             sleep $((try * 15))

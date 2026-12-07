@@ -1,0 +1,246 @@
+[
+  {
+    "version": "1.17.0",
+    "date": "2026-12-06",
+    "summary": "Release notes, inside the app.",
+    "changes": [
+      "A new Release notes page lists what changed in each version, newest first. Open it from the small print under the menu, or from the Updates card under Spaces.",
+      "When a newer version is available, the banner's \"See what is new\" opens that page, which shows what the new version will change before you install it.",
+      "After an update, a banner says which version is now running, with \"See what changed\"."
+    ]
+  },
+  {
+    "version": "1.16.0",
+    "date": "2026-12-06",
+    "summary": "Updating takes one step, and the app says when a new version is out.",
+    "changes": [
+      "On Windows, \"Check for updates\" on the icon by the clock asks straight away when it finds a newer version: Download and install, Not now, or Skip this version.",
+      "Clicking the \"version available\" notice by the clock asks the same question.",
+      "A skipped version is not mentioned again by the icon until a later one comes out. It can still be installed from the icon's menu.",
+      "In Engineer view, a banner across the top of the window says when a newer version is available."
+    ]
+  },
+  {
+    "version": "1.15.0",
+    "date": "2026-12-06",
+    "summary": "Every setup page opens with a picture of what it records.",
+    "changes": [
+      "Ports, Patch panels, Cabling, Devices, Spaces and Floor plan each start with a small diagram and one plain sentence.",
+      "On Ports and Cabling the arrows follow the signal, and turn round when you switch between Outputs and Inputs.",
+      "Each picture has Hide. The browser remembers that for each page."
+    ]
+  },
+  {
+    "version": "1.14.2",
+    "date": "2026-12-06",
+    "summary": "An open page loads itself again after an update.",
+    "changes": [
+      "A page left open while the app was updated kept running the old page. It now notices the new version and loads itself again, once nothing is being typed."
+    ]
+  },
+  {
+    "version": "1.14.1",
+    "date": "2026-12-06",
+    "summary": "One router output on both inputs of a monitor.",
+    "changes": [
+      "A monitor with two screens, such as a scope showing two views of one picture, can have the same router output on both of its inputs. Add the output twice on the Devices page.",
+      "\"Add a space\" is at the top of the Spaces page."
+    ]
+  },
+  {
+    "version": "1.14.0",
+    "date": "2026-12-06",
+    "summary": "Rooms and locations.",
+    "changes": [
+      "A place is now a room picked from a list, plus the location in it that you type, such as stage left.",
+      "The list of rooms is kept on the Spaces page.",
+      "Rooms can be placed on the floor plan. Select a room's pin to see everything recorded in it."
+    ]
+  },
+  {
+    "version": "1.13.0",
+    "date": "2026-12-06",
+    "summary": "A trial Cabling page.",
+    "changes": [
+      "The Cabling page shows one row for each router port with its whole run: rack panel, wall plate, what it ends at, and where.",
+      "It saves to the same records as Ports and Patch panels, so nothing is entered twice."
+    ]
+  },
+  {
+    "version": "1.12.1",
+    "date": "2026-12-06",
+    "summary": "The icon by the clock no longer leaves a window open.",
+    "changes": [
+      "On Windows the icon started with a minimised command window on the taskbar. It now starts with no window at all."
+    ]
+  },
+  {
+    "version": "1.12.0",
+    "date": "2026-12-05",
+    "summary": "An icon by the clock on Windows, and a daily check for updates.",
+    "changes": [
+      "The Windows installer adds a small icon by the clock. It shows whether Venue Router is answering and opens it in the browser.",
+      "Once a day the app asks whether there is a newer version. Nothing about your venue is sent, and it can be switched off under Spaces.",
+      "The icon can download a new version, check it, and start the installer. The app never installs anything by itself."
+    ]
+  },
+  {
+    "version": "1.11.1",
+    "date": "2026-12-05",
+    "summary": "Outputs named after their monitor, and help with places.",
+    "changes": [
+      "A router output with no name of its own is called after the monitor it feeds.",
+      "Places already in use are offered as you type, and a near miss is pointed out."
+    ]
+  },
+  {
+    "version": "1.11.0",
+    "date": "2026-11-29",
+    "summary": "NDI encoders and decoders drawn as they really work.",
+    "changes": [
+      "An encoder is shown as a pass-through that sends a picture on to the network. A decoder is shown as the display at the other end."
+    ]
+  },
+  {
+    "version": "1.10.2",
+    "date": "2026-11-29",
+    "summary": "An encoder's router output is found from the router's label.",
+    "changes": [
+      "Where a router output is named after an encoder, the app links the two by itself."
+    ]
+  },
+  {
+    "version": "1.10.1",
+    "date": "2026-11-29",
+    "summary": "Magewell units are read the way real ones answer.",
+    "changes": [
+      "Fixes to reading names, signal and NDI source from Magewell encoders and decoders."
+    ]
+  },
+  {
+    "version": "1.10.0",
+    "date": "2026-11-29",
+    "summary": "Sign in to Magewell units, read-only.",
+    "changes": [
+      "With a sign-in entered once, the app reads each Magewell unit's name, its signal, and for a decoder the NDI source it is showing.",
+      "The app only reads these units. It never selects a source or changes a setting."
+    ]
+  },
+  {
+    "version": "1.9.0",
+    "date": "2026-11-29",
+    "summary": "Links from one room switcher into another.",
+    "changes": [
+      "A room switcher's output can be recorded as feeding another room switcher's input, and paths are traced through it."
+    ]
+  },
+  {
+    "version": "1.8.3",
+    "date": "2026-11-29",
+    "summary": "Quieter recorder updates.",
+    "changes": [
+      "A recorder's running timecode no longer makes the whole page redraw."
+    ]
+  },
+  {
+    "version": "1.8.2",
+    "date": "2026-11-29",
+    "summary": "The page holds still while you use it.",
+    "changes": [
+      "The page no longer redraws under a field you are typing in or a menu you have open."
+    ]
+  },
+  {
+    "version": "1.8.1",
+    "date": "2026-11-29",
+    "summary": "The PIN field keeps what you typed.",
+    "changes": [
+      "A live update no longer clears the PIN field while you are typing in it."
+    ]
+  },
+  {
+    "version": "1.8.0",
+    "date": "2026-11-29",
+    "summary": "Fuller patch panels.",
+    "changes": [
+      "A patch panel can have the router's own jacks, more than one row, and gaps between blocks of jacks.",
+      "Panels can be exported to a file and imported from one."
+    ]
+  },
+  {
+    "version": "1.7.0",
+    "date": "2026-11-26",
+    "summary": "Label-maker options and a complete snapshot.",
+    "changes": [
+      "More choices for printing wall plate labels.",
+      "A saved snapshot of the system now holds everything the live page shows."
+    ]
+  },
+  {
+    "version": "1.6.0",
+    "date": "2026-11-26",
+    "summary": "Wall plates with their own markings.",
+    "changes": [
+      "A wall plate can carry its own marking, and the plate labels can be printed.",
+      "Long explanations moved behind information buttons."
+    ]
+  },
+  {
+    "version": "1.5.0",
+    "date": "2026-11-26",
+    "summary": "Patch panels.",
+    "changes": [
+      "A Patch panels page records what is patched where in the rack.",
+      "Normal patching can be saved, and anything patched differently is marked.",
+      "Patch panels are drawn on the whole-system map.",
+      "An engineer can rename inputs on the main switcher."
+    ]
+  },
+  {
+    "version": "1.4.0",
+    "date": "2026-11-26",
+    "summary": "Rename router ports from the app.",
+    "changes": [
+      "An engineer can rename router ports from the Ports page.",
+      "Router ports can be named for where their cable goes."
+    ]
+  },
+  {
+    "version": "1.3.0",
+    "date": "2026-11-26",
+    "summary": "A naming check, and the port register for switchers.",
+    "changes": [
+      "The Ports page checks names against each other and points out mismatches.",
+      "Switchers have a port register too."
+    ]
+  },
+  {
+    "version": "1.2.0",
+    "date": "2026-11-26",
+    "summary": "The Ports page.",
+    "changes": [
+      "A register of every router port: its plate, what is plugged in, and the name it should carry.",
+      "Tables can be sorted by any column, and there is a whole-system map."
+    ]
+  },
+  {
+    "version": "1.1.0",
+    "date": "2026-11-25",
+    "summary": "NDI converters, and a full chain on the System map.",
+    "changes": [
+      "Magewell NDI converters are shown with their status.",
+      "The selected path on the System map is drawn as a full chain.",
+      "A room's building feed is set on the Devices page."
+    ]
+  },
+  {
+    "version": "1.0.0",
+    "date": "2026-11-23",
+    "summary": "The first version with installers.",
+    "changes": [
+      "Installer packages for Windows and Mac.",
+      "A watch-only console for the router and switcher, with a simple Volunteer view, an Engineer view behind an optional PIN, spaces, a system map and a floor plan.",
+      "Recorders, converters and monitors are watched, and paths are traced through them."
+    ]
+  }
+]
