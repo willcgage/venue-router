@@ -159,7 +159,10 @@ $head = $menu.Items.Add('Venue Router'); $head.Enabled = $false
 [void]$menu.Items.Add('-')
 $open = $menu.Items.Add('Open Venue Router'); $open.Font = New-Object System.Drawing.Font($open.Font, [System.Drawing.FontStyle]::Bold)
 $check = $menu.Items.Add('Check for updates')
-$install = $menu.Items.Add('Install the new version'); $install.Visible = $false
+# Whether this icon can install the version on offer. Kept in its own variable: a menu item's Visible reads as false
+# whenever the menu is closed, so it cannot be asked.
+$script:canInstall = $false
+$install = $menu.Items.Add('Install the new version'); $install.Available = $false
 [void]$menu.Items.Add('-')
 $quit = $menu.Items.Add('Hide this icon')
 $tray.ContextMenuStrip = $menu
@@ -175,13 +178,14 @@ function Update-Tray {
   $head.Text = $text
   $tray.Text = if ($text.Length -gt 63) { $text.Substring(0, 63) } else { $text }
   $check.Enabled = [bool]$s
-  $install.Visible = [bool]($newer -and $s.asset -and $s.asset.url -and $s.asset.sha256)
-  if ($install.Visible) { $install.Text = 'Install version ' + $s.latest + $(if ($skipped) { ' (skipped)...' } else { '...' }) }
+  $script:canInstall = [bool]($newer -and $s.asset -and $s.asset.url -and $s.asset.sha256)
+  $install.Available = $script:canInstall
+  if ($script:canInstall) { $install.Text = 'Install version ' + $s.latest + $(if ($skipped) { ' (skipped)...' } else { '...' }) }
   # Say once, when a newer version is first seen
   if ($newer -and -not $skipped -and $script:told -ne $s.latest) {
     $script:told = $s.latest
     $script:offer = $true
-    $tray.ShowBalloonTip(8000, 'Venue Router', 'Version ' + $s.latest + ' is available. ' + $(if ($install.Visible) { 'Click here to install it.' } else { 'Open Venue Router to see where to get it.' }), [System.Windows.Forms.ToolTipIcon]::Info)
+    $tray.ShowBalloonTip(8000, 'Venue Router', 'Version ' + $s.latest + ' is available. ' + $(if ($script:canInstall) { 'Click here to install it.' } else { 'Open Venue Router to see where to get it.' }), [System.Windows.Forms.ToolTipIcon]::Info)
   }
 }
 
@@ -229,7 +233,7 @@ $check.add_Click({
   Update-Tray
   if (-not $s) { Show-Note 'Venue Router is not answering, so it could not check.' 'Warning' }
   elseif ($s.off) { Show-Note 'Checking for updates is switched off. An engineer can switch it on in Venue Router, under Spaces.' }
-  elseif ($s.newer -and $install.Visible) { Install-Update }
+  elseif ($s.newer -and $script:canInstall) { Install-Update }
   elseif ($s.newer) { Show-Note ('Version ' + $s.latest + ' is available. This computer is running ' + $s.version + '. It cannot be installed from here: open Venue Router to see where to get it.') }
   elseif ($s.error -and -not $s.latest) { Show-Note ('The check did not work: ' + $s.error) 'Warning' }
   else { Show-Note ('This is the latest version, ' + $s.version + '.') }
@@ -237,7 +241,7 @@ $check.add_Click({
 $install.add_Click({ Install-Update })
 # The message that says a version is available is itself the way to install it
 # Only that message: a click on the one that says a download has started does nothing
-$tray.add_BalloonTipClicked({ if ($script:offer -and $install.Visible) { $script:offer = $false; Install-Update } })
+$tray.add_BalloonTipClicked({ if ($script:offer -and $script:canInstall) { $script:offer = $false; Install-Update } })
 $quit.add_Click({ $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 
 $timer = New-Object System.Windows.Forms.Timer

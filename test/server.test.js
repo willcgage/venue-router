@@ -583,3 +583,10 @@ test('one router output can be recorded on both inputs of a monitor', async t =>
   assert.equal((await link({ op: 'add', port: 5 })).status >= 400, true);
   assert.equal(feeds().length, 8);
 });
+
+test('the tray icon never asks a menu item whether it is visible', () => {
+  // A menu item reads as not visible whenever the menu is closed, so "Check for updates" said the update could not be installed
+  const tray = require('fs').readFileSync(require('path').join(__dirname, '..', 'deploy', 'windows', 'tray.ps1'), 'utf8');
+  assert.equal(/\$(install|check|open|quit)\.Visible/.test(tray), false);
+  assert.match(tray, /\$s\.newer -and \$script:canInstall\) \{ Install-Update \}/);
+});

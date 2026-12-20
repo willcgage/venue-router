@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.18.2",
+    "date": "2026-12-20",
+    "summary": "On Windows, \"Check for updates\" can install the update it finds.",
+    "changes": [
+      "On Windows, choosing \"Check for updates\" from the icon by the clock now offers to install a newer version. It said the version could not be installed from here.",
+      "The notification that a version is available now says \"Click here to install it\", and a click on it starts the install.",
+      "To install this version from 1.18.1 or earlier, right-click the icon and choose \"Install version\". The older icon still shows the old message when asked to check."
+    ]
+  },
+  {
     "version": "1.18.1",
     "date": "2026-12-20",
     "summary": "The System map no longer draws a switcher input as a screen.",
