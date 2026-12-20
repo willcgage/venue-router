@@ -1214,7 +1214,7 @@ test('a router output that feeds the switcher or a converter is not drawn as a s
   assert.equal(end.title, 'Switcher');
   assert.equal(end.kind, 'sw');
   assert.equal(end.lines[0], 'In 2 · ' + fixture.switcher().inL[2]);
-  assert.match(end.lines[1], /not a screen/);
+  assert.equal(end.lines[1], 'Feeds the switcher');
   assert.equal(tie.filter(b => /Screen$/.test(b.tag)).length, 0);
   assert.equal(p.outEndName(1), 'Switcher input 2 (' + fixture.switcher().inL[2] + ')');
   // Out 6 feeds the converter
@@ -1225,4 +1225,20 @@ test('a router output that feeds the switcher or a converter is not drawn as a s
   // A real screen is still a screen, and "is showing" is kept for it
   assert.match(plain(p.chainBoxes(p.trace(7), { d: 7 })).slice(-1)[0].tag, /Screen$/);
   assert.equal(p.outEndName(7), null);
+});
+
+test('a path on the map offers the cabling form for the runs on it', () => {
+  const p = loadPage(fixture.snapshot({ deviceLinks: true }));
+  // Foyer (out 8) shows Camera A on router in 9: both ends are cable runs
+  assert.deepEqual(plain(p.mapCabEnds(7)), [{ dir: 'in', n: 8 }, { dir: 'out', n: 7 }]);
+  // Out 2 only reaches the switcher, so the output has no run to fill in
+  assert.equal(plain(p.mapCabEnds(1)).filter(e => e.dir === 'out').length, 0);
+  // Only an engineer on the live system is offered it
+  assert.equal(p.mapCabButtons(7), '');
+});
+
+test('Full patch offers the cabling form only to an engineer on the live system', () => {
+  const p = loadPage(fixture.snapshot({ deviceLinks: true }));
+  // The test page is not a live engineer session: no column, and the empty row spans the five that are there
+  assert.equal(p.patchRows().includes('data-act="map-cab"'), false);
 });

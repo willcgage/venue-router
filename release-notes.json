@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.19.0",
+    "date": "2026-12-20",
+    "summary": "Fill in cabling straight from the System map and Full patch.",
+    "changes": [
+      "On the System map, a selected path has buttons to fill in the cabling for the router input it starts on and the router output it ends on.",
+      "Full patch has a new column, \"Fill in cabling\", with a link for each cable run on the row.",
+      "Either one opens that run's form on the Cabling page. Save or Cancel goes back to where you were. Engineer view only.",
+      "If a save is refused, the form stays open with what was typed, and trying again sends it. Before, a second try sent nothing.",
+      "In the System map's Switcher box, the second line is no longer cut off."
+    ]
+  },
+  {
     "version": "1.18.2",
     "date": "2026-12-20",
     "summary": "On Windows, \"Check for updates\" can install the update it finds.",

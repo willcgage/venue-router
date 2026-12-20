@@ -912,8 +912,8 @@ function readPanelsCsv(text){
   var seen={};next.forEach(function(p){p.jacks.forEach(function(j,k){if(!j.patch)return;var key=j.patch.dir+':'+j.patch.port;if(seen[key])warn.push(patchWord(j.patch)+' is on both '+seen[key]+' and '+p.name+' jack '+(k+1)+'. Both will be marked to check.');else seen[key]=p.name+' jack '+(k+1)})});
   return {changes:changes,warn:warn,added:added,next:next}}
 function savePanels(msg){
-  if(!LIVE)return;
-  fetch('panels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(PANELS)}).then(function(r){if(!r.ok)throw 0;panelErr='';if(msg)say(msg)}).catch(function(){panelErr='The patch panels could not be saved. Try again.';render()})}
+  if(!LIVE)return Promise.resolve(true);
+  return fetch('panels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(PANELS)}).then(function(r){if(!r.ok)throw 0;panelErr='';if(msg)say(msg);return true}).catch(function(){panelErr='The patch panels could not be saved. Try again.';render();return false})}
 function renderPanels(){
   var h=guideHtml('panels');
   if(panelErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(panelErr)+'</p>';
@@ -1295,6 +1295,9 @@ function renderPorts(){
    from, and saved to, the port register and the patch panels, so Ports and Patch panels show the same thing, and taking
    this page away would lose nothing. */
 var cabDir='out',cabQ='',cabShow='all',cabOpen=null,cabDraft=null;
+/* The page the cabling form was opened from, when that was the System map or Full patch, so saving or cancelling goes
+   back there. */
+var cabFromMap=false;
 /* What the app already knows about the far side of a port, leaving out the patch panel, which has its own column */
 function cabEndAuto(dir,n){var m=patchOf(dir,n),t=knownEnd(portDevOf('rtr'),dir,n);
   if(!m||t!==patchText(m))return t;
@@ -1383,13 +1386,22 @@ function cabMarkEmpty(dir,n){var d=cabDraftFor(dir,n);d.spare=true;return cabApp
 function cabSave(next){
   if(!cabOpen||!cabDraft||!LIVE)return;
   var list=cabList(),at=-1,i;for(i=0;i<list.length;i++)if(list[i].n===cabOpen.n)at=i;
-  var res=cabApply(cabOpen.dir,cabOpen.n,cabDraft),nx=next&&at>=0&&list[at+1]?list[at+1]:null;
-  if(res.panels)savePanels(res.body?'':'Saved for everyone.');
-  if(res.body)portsPost(res.body,'Saved for everyone.');
+  var held=cabOpen,heldDraft=cabDraft,was=JSON.stringify([PORTS,PANELS]),res=cabApply(cabOpen.dir,cabOpen.n,cabDraft),nx=next&&at>=0&&list[at+1]?list[at+1]:null;
+  var posts=[];
+  if(res.panels)posts.push(savePanels(res.body?'':'Saved for everyone.'));
+  if(res.body)posts.push(portsPost(res.body,'Saved for everyone.'));
   var devBody=cabDraft.spare?null:cabDevBody(cabOpen.dir,cabOpen.n,cabDraft.dev);
-  if(devBody)devPost(devBody,res.panels||res.body?'':'Saved for everyone.');
+  if(devBody)posts.push(devPost(devBody,res.panels||res.body?'':'Saved for everyone.'));
+  /* The page shows a change at once, before the server has answered. If a save is refused, what the page holds is put
+     back to what it was, so it does not show something that was never saved and a second try sends it again. */
+  Promise.all(posts).then(function(oks){if(oks.every(function(ok){return ok!==false}))return;var w=JSON.parse(was);PORTS=w[0];PANELS=w[1];render()});
   if(!res.panels&&!res.body&&!devBody)say('Nothing was changed.');
   if(nx){cabOpen={dir:nx.dir,n:nx.n};cabDraft=cabDraftFor(nx.dir,nx.n)}else{cabOpen=null;cabDraft=null;if(next)say('That was the last run in this list.')}
+  /* Opened from the map or Full patch: go back only once every save has been accepted. A refused save leaves the form
+     open here, where its message is shown, with what was typed still in it. */
+  if(!nx&&cabFromMap){cabOpen=held;cabDraft=heldDraft;render();
+    Promise.all(posts).then(function(oks){if(!cabFromMap||cabOpen!==held)return;
+      if(oks.every(function(ok){return ok!==false})){var bk=cabFromMap;cabFromMap=false;cabOpen=null;cabDraft=null;go(bk)}});return}
   render();
   if(cabOpen){var f=$('cb-connected');if(f&&f.focus){f.focus();var br=f.getBoundingClientRect();if(br.top<0||br.top>window.innerHeight-200)f.scrollIntoView({block:'center'})}}}
 /* Every setup page opens with a picture of what the page records, for an engineer who is not a technician. A step is a
@@ -1445,6 +1457,7 @@ function cabHtml(){
   var all=cabRuns(cabDir),rows=cabList(),n=function(s){return all.filter(function(r){return r.state===s}).length},h='';
   if(portErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(portErr)+'</p>';
   if(panelErr)h+='<p style="color:var(--bad);font-size:13px">'+esc(panelErr)+'</p>';
+  if(devErr)h+='<p role="alert" style="color:var(--bad);font-size:13px">'+esc(devErr)+'</p>';
   h+='<section class="card panel"><h2>A trial page <span class="chip brand">Trial</span></h2><p class="note">Each row is one router port and its whole run. This page shows and saves the same records as Ports and Patch panels, so anything you fill in here appears there too, and nothing is lost if this page is later taken away. Add a patch panel, or set how wall plates are marked, on those pages.</p></section>';
   h+=guideHtml('cabling',cabDir);
   h+='<div class="field"><div class="seg" role="group" aria-label="Which ports"><button type="button" data-cabdir="out" class="'+(cabDir==='out'?'on':'')+'" aria-pressed="'+(cabDir==='out')+'">Outputs</button><button type="button" data-cabdir="in" class="'+(cabDir==='in'?'on':'')+'" aria-pressed="'+(cabDir==='in')+'">Inputs</button></div><input type="search" id="cab-q" placeholder="Stage" aria-label="Filter the runs" value="'+esc(cabQ)+'"><label for="cab-show" style="font-weight:500">Show</label><select id="cab-show">'+[['all','All runs'],['gaps','Runs with gaps'],['todo','Named, nothing recorded'],['done','Complete'],['unused','Unused ports']].map(function(o){return '<option value="'+o[0]+'"'+(cabShow===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></div>';
@@ -1569,6 +1582,15 @@ function convFedBy(d){return CONVS.filter(function(c){return (c.feeds||[]).index
 function outEndName(d){var cv;if(deckByFeed(d)||monByFeed(d)||ndiOut(d))return null;
   if((cv=convFedBy(d)))return convName(cv);
   return d<TIE_IN?'Switcher input '+(d+1)+(SW.inL[d+1]&&!/^Input \d+$/.test(SW.inL[d+1])?' ('+SW.inL[d+1]+')':''):null}
+/* The cable runs on the path to a router output that have something to fill in on the Cabling page: the router input
+   the picture starts on, and the output itself. Ports that only reach rack equipment (the switcher, a recorder, a
+   converter) have no run to describe, so they are left out. */
+function mapCabEnds(d){var hops=trace(d,true),last=hops[hops.length-1],m=last&&/^Router in (\d+)$/.exec(last.port),ends=[];
+  if(m&&!rackEnd('in',+m[1]-1))ends.push({dir:'in',n:+m[1]-1});
+  if(!rackEnd('out',d))ends.push({dir:'out',n:d});
+  return ends}
+function mapCabButtons(d){if(!LIVE||role!=='engineer')return '';
+  return mapCabEnds(d).map(function(e){return '<button type="button" class="btn" data-act="map-cab" data-dir="'+e.dir+'" data-n="'+e.n+'" title="Opens this run\'s cabling form. Saving or cancelling comes back here.">Fill in cabling for router '+(e.dir==='in'?'input ':'output ')+(e.n+1)+'</button>'}).join('')}
 function chainBoxes(hops,end){
   var groups=[],prev=null,boxes=[],last=hops[hops.length-1];
   hops.slice().reverse().forEach(function(x){if(!prev||prev.dev!==x.dev){prev={dev:x.dev,hops:[]};groups.push(prev)}prev.hops.push(x)});
@@ -1595,7 +1617,7 @@ function chainBoxes(hops,end){
       if(on.length===1)boxes.push({kind:'end',tag:(on[0].place?on[0].place+' · ':'')+'Display',title:ndiName(on[0]),lines:['Shows this over the network'],warn:on[0].up===false});
       else boxes.push({kind:'end',tag:'On the network',title:on.length?on.length+' displays':'No display',lines:on.length?firstFew(on.map(function(x){return ndiName(x)+(x.place?' · '+x.place:'')}),6):['No decoder is showing this encoder']})}
     else if((cvF=convFedBy(d))){var cvs=convState(cvF);boxes.push({kind:'sw',tag:(cvF.place?cvF.place+' · ':'')+'Converter',title:convName(cvF),lines:['Takes this feed in',cvs.text],warn:cvs.cls==='warn'||cvs.cls==='bad'})}
-    else if(d<TIE_IN)boxes.push({kind:'sw',tag:PLACES.sw||'Core',title:'Switcher',lines:['In '+(d+1)+' · '+(SW.inL[d+1]||''),'This router output feeds the switcher. It is not a screen.']});
+    else if(d<TIE_IN)boxes.push({kind:'sw',tag:PLACES.sw||'Core',title:'Switcher',lines:['In '+(d+1)+' · '+(SW.inL[d+1]||''),'Feeds the switcher']});
     else boxes.push({kind:'end',tag:g2?g2.name+' · Screen':'Screen',title:outName(d),lines:drifted(d)?['Differs from '+refName()]:[],warn:drifted(d)})}
   return boxes}
 function chainHtml(boxes){
@@ -1794,7 +1816,7 @@ function renderMap(){
   var dt='<div id="map-detail" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--line)">';
   var ss=m.screens.filter(function(s){return s.key===mapSel})[0],clr='<button type="button" class="btn" data-act="mapclear">'+(chain?'Back to the whole map':'Clear selection')+'</button>';
   if(ss&&ss.d!==undefined){var ds=describe(ss.d,flowMode==='plumbing'),g=groupOf(ss.d);
-    var en=outEndName(ss.d);dt+='<h2>'+esc(en||outName(ss.d))+(en?' is fed by ':' is showing ')+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field" style="margin-top:8px">'+(ss.drift?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+(ss.lock?'<span class="chip">Locked</span>':'')+deckChip(ss.d)+monChip(ss.d)+(g?'<button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>':'')+clr+'</div>'+pathNotes(ss.d)}
+    var en=outEndName(ss.d);dt+='<h2>'+esc(en||outName(ss.d))+(en?' is fed by ':' is showing ')+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field" style="margin-top:8px">'+(ss.drift?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+(ss.lock?'<span class="chip">Locked</span>':'')+deckChip(ss.d)+monChip(ss.d)+(g?'<button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>':'')+clr+mapCabButtons(ss.d)+'</div>'+pathNotes(ss.d)}
   else if(ss&&chain){var c0=chain[0],cN=chain[chain.length-1];dt+='<h2>'+esc(m.room.place)+' '+esc(cN.title)+' is showing '+esc(c0.kind==='end'?c0.title:c0.title+' ('+(c0.lines[0]||'')+')')+'</h2><div class="field" style="margin-top:8px">'+liveChips(m.room)+clr+'</div><p class="note" style="margin-top:10px">If the picture looks wrong, start at the source and follow the arrows. The first point that looks wrong is where the problem is.</p>'}
   else if(ss){dt+='<h2>'+esc(ss.label)+' is fed by '+esc(m.nodes[ss.k.src].label)+'</h2><div class="field" style="margin-top:8px">'+(ss.drift?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+clr+'</div>'}
   else if(mapSel){var n=m.nodes[mapSel];
@@ -1931,18 +1953,20 @@ function renderSpaces(){
   $('main').innerHTML=h}
 
 /* ---------- patch and devices ---------- */
+/* Engineers on the live system get a column on Full patch that opens the cabling form for the runs on each row. */
+function patchCabCol(){return LIVE&&role==='engineer'}
 function patchRows(){
-  var needle=pq.trim().toLowerCase(),list=[];
+  var needle=pq.trim().toLowerCase(),list=[],cabCol=patchCabCol();
   RT.outL.forEach(function(l,o){if(named&&plainOut(l))return;var s=describe(o),fed=RT.inL[S.RR[o]];
     if(needle&&(l+' '+s.title+' '+fed+' '+outName(o)).toLowerCase().indexOf(needle)<0)return;
     list.push({o:o,l:l,s:s,fed:fed})});
   list=sortRows(list,SORTS.patch,function(x,k){return k==='out'?x.o:k==='dest'?clean(x.l):k==='showing'?x.s.title:k==='fed'?x.fed:RT.lock[x.o]?'Locked':''});
   return list.map(function(x){var o=x.o,s=x.s;
-    return '<tr class="click" data-row="'+o+'" tabindex="0"><td class="num">'+(o+1)+'</td><td>'+esc(clean(x.l))+'</td><td>'+esc(s.title)+(s.me?' <span class="chip sw">'+esc(s.sub)+'</span>':'')+'</td><td class="raw" style="font-size:12px">'+esc(x.fed)+'</td><td>'+(RT.lock[o]?'<span class="chip">Locked</span>':'')+'</td></tr>'}).join('')||'<tr><td colspan="5">No output matches that.</td></tr>'}
+    return '<tr class="click" data-row="'+o+'" tabindex="0"><td class="num">'+(o+1)+'</td><td>'+esc(clean(x.l))+'</td><td>'+esc(s.title)+(s.me?' <span class="chip sw">'+esc(s.sub)+'</span>':'')+'</td><td class="raw" style="font-size:12px">'+esc(x.fed)+'</td><td>'+(RT.lock[o]?'<span class="chip">Locked</span>':'')+'</td>'+(cabCol?'<td style="white-space:nowrap">'+mapCabEnds(o).map(function(e){return '<button type="button" class="linkbtn" data-act="map-cab" data-dir="'+e.dir+'" data-n="'+e.n+'" title="Fill in the cabling for router '+(e.dir==='in'?'input ':'output ')+(e.n+1)+'. Saving or cancelling comes back here.">'+(e.dir==='in'?'In ':'Out ')+(e.n+1)+'</button>'}).join(' ')+'</td>':'')+'</tr>'}).join('')||'<tr><td colspan="'+(cabCol?6:5)+'">No output matches that.</td></tr>'}
 function renderPatch(){
   var f=findings(),h='<section class="card panel"><h2>Worth a look</h2><ul class="finds">'+(f.length?f.map(function(x){return '<li>'+esc(x.t)+(x.o!==undefined?' <button type="button" class="linkbtn" data-act="trace" data-d="'+x.o+'">Signal path</button>':'')+(x.nav?' <button type="button" class="linkbtn" data-nav="'+x.nav+'">'+(x.nav==='panels'?'Open Patch panels':'Open Ports')+'</button>':'')+'</li>'}).join(''):'<li>Nothing stands out in the current patch.</li>')+'</ul></section>';
   h+='<div class="field"><input type="search" id="patch-search" placeholder="Green" aria-label="Filter the patch list" value="'+esc(pq)+'"><label class="check"><input type="checkbox" id="patch-named"'+(named?' checked':'')+'>Named outputs only</label></div>';
-  h+='<section class="card"><div class="scroll"><table><thead><tr>'+sortTh('patch','out','Out')+sortTh('patch','dest','Destination')+sortTh('patch','showing','Showing')+sortTh('patch','fed','Fed by')+sortTh('patch','lock','Lock')+'</tr></thead><tbody id="patch">'+patchRows()+'</tbody></table></div></section>';
+  h+='<section class="card"><div class="scroll"><table><thead><tr>'+sortTh('patch','out','Out')+sortTh('patch','dest','Destination')+sortTh('patch','showing','Showing')+sortTh('patch','fed','Fed by')+sortTh('patch','lock','Lock')+(patchCabCol()?'<th>Fill in cabling</th>':'')+'</tr></thead><tbody id="patch">'+patchRows()+'</tbody></table></div></section>';
   $('main').innerHTML=h}
 var ADDR={},devForm={subnet:'',ip:'',place:'',role:'room',places:{},roles:{}},devScan=null,devBusy=false,devErr='';
 var ROLE_OPTS=[['room','Room switcher or extra device'],['deck','Recorder (HyperDeck)'],['conv','Converter (Teranex)'],['mon','Monitor (SmartView)'],['ndi','NDI converter (Magewell)'],['router','Main router (replaces the current one)'],['switcher','Main switcher (replaces the current one)']];
@@ -2208,7 +2232,7 @@ function roomsCardHtml(){
 function roomAdd(v){v=String(v||'').replace(/\s+/g,' ').trim().slice(0,60);if(!v)return false;var list=roomList();
   if(list.some(function(r){return placeKey(r)===placeKey(v)})){say('"'+v+'" is already on the list of rooms.','bad');return false}
   PREFS.roomNames=list.concat([v]);savePrefs();return true}
-function go(v,room){view=v;plateSheet=false;if(v==='room'){roomId=room;pick=null;q='';showAll=false}var h=v==='room'?'room-'+room:v;try{if(location.hash!=='#'+h)location.hash=h}catch(e){}render();window.scrollTo(0,0)}
+function go(v,room){view=v;if(v!=='cabling')cabFromMap=false;plateSheet=false;if(v==='room'){roomId=room;pick=null;q='';showAll=false}var h=v==='room'?'room-'+room:v;try{if(location.hash!=='#'+h)location.hash=h}catch(e){}render();window.scrollTo(0,0)}
 
 document.addEventListener('click',function(e){
   var ib=e.target.closest('[data-info]');
@@ -2275,11 +2299,12 @@ document.addEventListener('click',function(e){
       var skm=/^(in|out):(\d+)$/.exec(sd.kind||'');
       sp.jacks[panelEdit.j]=sd.kind==='none'?{label:'',to:'',patch:null,none:true}:skm?{label:(sd.label||'').trim(),to:'',patch:null,rtr:{dir:skm[1],port:+skm[2]}}:{label:(sd.label||'').trim(),to:(sd.to||'').trim(),patch:sm?{dir:sm[1],port:+sm[2]}:null};panelEdit=null;savePanels('Saved for everyone.');render()}
     else if(a==='port-cancel'){portOpen=null;portDraft=null;render()}
-    else if(a==='cab-edit'){var ce={dir:b.dataset.dir,n:+b.dataset.n};if(!LIVE)return;if(cabOpen&&cabOpen.dir===ce.dir&&cabOpen.n===ce.n){cabOpen=null;cabDraft=null}else{cabOpen=ce;cabDraft=cabDraftFor(ce.dir,ce.n);portErr=''}render()}
+    else if(a==='cab-edit'){var ce={dir:b.dataset.dir,n:+b.dataset.n};if(!LIVE)return;if(cabOpen&&cabOpen.dir===ce.dir&&cabOpen.n===ce.n){cabOpen=null;cabDraft=null}else{cabOpen=ce;cabDraft=cabDraftFor(ce.dir,ce.n);portErr=''}cabFromMap=false;render()}
     else if(a==='room-add'){var rn=$('room-new');if(rn&&roomAdd(rn.value)){rn.value='';render()}}
     else if(a==='room-rm'){PREFS.roomNames=roomList().filter(function(r){return r!==b.dataset.r});if(!PREFS.roomNames.length)say('The list is empty, so it is worked out from the places in use again.');savePrefs();render()}
     else if(a==='room-add-from'){var rf=$(b.dataset.for);if(rf&&roomAdd(rf.value)){delete placeOther[rf.id];render()}}
-    else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
+    else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;if(cabFromMap){var bk=cabFromMap;cabFromMap=false;go(bk)}else render()}
+    else if(a==='map-cab'){if(!LIVE)return;cabDir=b.dataset.dir;cabQ='';cabShow='all';cabOpen={dir:cabDir,n:+b.dataset.n};cabDraft=cabDraftFor(cabDir,cabOpen.n);portErr='';var back=view;go('cabling');cabFromMap=back;var fe=document.querySelector('tr.devedit');if(fe&&fe.scrollIntoView)fe.scrollIntoView({block:'center'})}
     else if(a==='cab-empty'){if(!LIVE)return;var em=cabMarkEmpty(b.dataset.dir,+b.dataset.n);if(em.panels)savePanels(em.body?'':'Saved for everyone.');if(em.body)portsPost(em.body,'Marked as nothing plugged in.');cabOpen=null;cabDraft=null;render()}
     else if(a==='upd-changed'){sawVersion();go('notes')}
     else if(a==='upd-seen'){sawVersion();render()}
@@ -2468,6 +2493,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,plateFreeze:plateFreeze,plateDevName:plateDevName,withSignal:withSignal,renameList:renameList,offPlate:offPlate,clean:clean,cabFlowHtml:cabFlowHtml,cabRowFlowHtml:cabRowFlowHtml,cabMarkEmpty:cabMarkEmpty,cabDevChoices:cabDevChoices,cabDevBody:cabDevBody,cabNames:cabNames,cabDevSelectHtml:cabDevSelectHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,outEndName:outEndName,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,plateFreeze:plateFreeze,plateDevName:plateDevName,withSignal:withSignal,renameList:renameList,offPlate:offPlate,clean:clean,cabFlowHtml:cabFlowHtml,cabRowFlowHtml:cabRowFlowHtml,cabMarkEmpty:cabMarkEmpty,cabDevChoices:cabDevChoices,cabDevBody:cabDevBody,cabNames:cabNames,cabDevSelectHtml:cabDevSelectHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,mapCabEnds:mapCabEnds,patchRows:patchRows,mapCabButtons:mapCabButtons,outEndName:outEndName,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>
