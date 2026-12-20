@@ -1,6 +1,6 @@
 # Builds the installer packages, installs each one on a clean machine to prove it works, and keeps the results.
 #   - On a pull request that touches the app or the packaging: build and test only.
-#   - Run by hand (Actions > Installer packages > Run workflow): build and test, packages kept with the run.
+#   - Run by hand (Actions > Installer packages > Run workflow): build and test, packages kept with the run for one day.
 #   - On a version tag such as v1.0.0: build, test, and attach the packages to a GitHub release.
 name: Installer packages
 
@@ -93,6 +93,8 @@ jobs:
           name: windows-installer
           path: dist/*-setup.exe
           if-no-files-found: error
+          # Only the release step of this same run reads these. The kept copies are the ones attached to the release.
+          retention-days: 1
 
   mac:
     timeout-minutes: 20
@@ -140,6 +142,8 @@ jobs:
           name: mac-package-${{ matrix.runner }}
           path: dist/*.pkg
           if-no-files-found: error
+          # Only the release step of this same run reads these. The kept copies are the ones attached to the release.
+          retention-days: 1
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

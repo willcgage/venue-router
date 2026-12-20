@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.17.1",
+    "date": "2026-12-20",
+    "summary": "Clearer words for the ends of a cable, and a picture of the run being filled in.",
+    "changes": [
+      "On the Cabling page, Fill in now draws the run it is asking about, with the router on the left and what is already recorded in each box. A dashed box is something still to be filled in.",
+      "\"Far end\" is gone. \"Comes from\" asks for the equipment that sends the picture into the router input, and \"Ends at\" for the equipment the router output feeds. The column is now \"Wall plate or end of line\".",
+      "The Ports and Patch panels pages use the same words."
+    ]
+  },
+  {
     "version": "1.17.0",
     "date": "2026-12-06",
     "summary": "Release notes, inside the app.",

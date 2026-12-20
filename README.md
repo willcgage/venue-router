@@ -456,8 +456,8 @@ The hardware knows a port's label and nothing else. The **Ports** page in the En
 | Plate | Router only. What is printed on the wall plate, for ports that end at one. Empty for everything else. See below |
 | Hardware label | What the device calls the port now. Read from the device, never changed |
 | Should be | The name the port ought to carry, and whether the hardware label matches it |
-| Location | Where the far end of the cable is: a room, a position, a rack |
-| Connected | What is plugged in at the far end. Grey text is what the app already knows from ties and the Devices page |
+| Location | Where the connected equipment is: a room, a position, a rack |
+| Connected | The equipment on the other end of the cable from this port: what feeds an input, or what an output feeds. Grey text is what the app already knows from ties and the Devices page |
 | Status | Spare, Not working or Planned |
 | Right now | What an output is showing, or how many outputs an input feeds |
 | Notes | Anything else. Only engineers see notes |

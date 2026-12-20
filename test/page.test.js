@@ -875,8 +875,8 @@ test('the Cabling page draws the run in the direction the signal travels', () =>
   const p = loadPage(fixture.snapshot());
   const out = p.cabFlowHtml('out'), inp = p.cabFlowHtml('in');
   const steps = h => [...h.matchAll(/<b>([^<]+)<\/b>/g)].map(m => m[1]);
-  assert.deepEqual(steps(out), ['Router output', 'Rack panel', 'Wall plate or far end', 'Ends at', 'Where']);
-  assert.deepEqual(steps(inp), ['Router input', 'Rack panel', 'Wall plate or far end', 'Comes from', 'Where']);
+  assert.deepEqual(steps(out), ['Router output', 'Rack panel', 'Wall plate or end of line', 'Ends at', 'Where']);
+  assert.deepEqual(steps(inp), ['Router input', 'Rack panel', 'Wall plate or end of line', 'Comes from', 'Where']);
   // Away from the router on outputs, toward it on inputs; and a description for anyone who cannot see the picture
   assert.ok(out.includes('→') && !out.includes('←'));
   assert.ok(inp.includes('←') && !inp.includes('→'));
@@ -995,4 +995,23 @@ test('the notes file has an entry for this version, newest first, and makes the 
   const { bodyFor } = require('../deploy/release-body.js');
   assert.equal(bodyFor([{ version: '2.0.0', summary: 'Big.', changes: ['One', 'Two'] }], 'v2.0.0'), 'Big.\n\n- One\n- Two\n');
   assert.equal(bodyFor(notes, 'v0.0.0'), null);
+});
+
+test('the run being edited is drawn with its own values, and what is still asked is marked', () => {
+  const p = loadPage(fixture.snapshot());
+  const row = { dir: 'in', n: 4, no: 5, l: 'CAM 3', plate: 'RTR-IN-05', end: '', endAuto: '', where: '', whereAuto: '' };
+  const empty = p.cabRowFlowHtml(row, {});
+  const titles = h => [...h.matchAll(/<b>([^<]+)<\/b>/g)].map(m => m[1]);
+  assert.deepEqual(titles(empty), ['Router input 5', 'Rack panel', 'Wall plate or end of line', 'Comes from', 'Where']);
+  assert.ok(empty.includes('CAM 3') && empty.includes('RTR-IN-05'));
+  assert.ok(empty.includes('What sends the picture?'));
+  assert.equal(empty.split('st ask').length - 1, 2, 'both unanswered boxes are marked');
+  assert.ok(empty.includes('←') && !empty.includes('→'));
+  const filled = p.cabRowFlowHtml(row, { connected: 'Handheld camera', room: 'Main hall, stage left' });
+  assert.ok(filled.includes('Handheld camera') && filled.includes('Main hall, stage left'));
+  assert.ok(!filled.includes('st ask'));
+  assert.ok(filled.includes('Handheld camera sends its picture into Router input 5'));
+  const out = p.cabRowFlowHtml({ dir: 'out', n: 0, no: 1, l: 'MON 1', endAuto: 'Stage monitor' }, {});
+  assert.ok(out.includes('Router output 1') && out.includes('Ends at') && out.includes('Stage monitor') && out.includes('→'));
+  assert.ok(!/far end/.test(empty + out));
 });
