@@ -43,6 +43,12 @@ test('the port register is saved, cleaned, and kept from people without the PIN'
   assert.deepEqual(app.file('ports.json').rtr.out[6], { room: '', connected: '', status: '', notes: '', want: '', plate: 'TV-LOBBY' });
   assert.equal(app.file('ports.json').rtr.out[7], undefined);
 
+  // Which of the equipment's outputs or inputs a cable is on is kept the same way: trimmed, cut to 30, and only when set
+  await app.post('/ports', { set: [{ dev: 'rtr', dir: 'in', port: 9, connected: 'Graphics computer', signal: '  Fill ' }, { dev: 'rtr', dir: 'in', port: 10, signal: 'x'.repeat(50) }] });
+  assert.deepEqual(app.file('ports.json').rtr.in[9], { room: '', connected: 'Graphics computer', status: '', notes: '', want: '', signal: 'Fill' });
+  assert.equal(app.file('ports.json').rtr.in[10].signal.length, 30);
+  assert.equal(app.file('ports.json').rtr.in[8].signal, undefined);
+
   // Which ports have wall plates is saved beside the plate patterns, and only as port numbers
   r = await app.post('/ports', { plates: { inOn: '3-5, 9' } });
   assert.equal(r.status, 204);
@@ -95,7 +101,7 @@ test('renaming: who may, what is sent, and what is refused', async t => {
     rename(6, 'Lobby TV', 'RTR-OUT-7 Lobby TV', 'out'),
     rename(5, 'not what the router says', 'RTR-IN-6 X'),   // the list is out of date for this port
     rename(8, 'Camera A', 'Café camera'),                  // not plain characters
-    rename(9, 'RTR-IN-10', 'x'.repeat(61)),                // too long
+    rename(9, 'RTR-IN-10', 'x'.repeat(41)),                // too long: a Videohub name holds 40
     rename(99, 'x', 'y'),                                  // no such port
     rename(3, 'RTR-IN-4 Stage camera', 'RTR-IN-4 Stage camera'), // already right
   ] }, { cookie });

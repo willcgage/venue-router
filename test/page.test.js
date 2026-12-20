@@ -53,11 +53,14 @@ test('the standard name follows where the cable goes', () => {
   assert.equal(p.portsText(p.platePorts('in')), '3-4, 6, 10-16');
   assert.equal(p.portsText(p.platePorts('out')), '8, 10-16');
 
-  // On a wall plate: the plate, then what it is for
-  assert.equal(target(ins, 3), 'RTR-IN-3 Podium', 'a leading port number is dropped');
-  assert.equal(target(ins, 4), 'RTR-IN-4 Stage camera');
-  assert.equal(needsRename(ins, 4), false);
-  assert.equal(target(ins, 6), 'RTR-IN-6 Handheld camera', 'what the register says is connected is used');
+  // On a wall plate: the equipment and the plate, in the order the signal travels. An input reads equipment then
+  // plate; an output reads plate then equipment. With nothing known to be plugged in, the plate alone
+  assert.equal(target(ins, 3), 'Podium RTR-IN-3', 'a leading port number is dropped');
+  assert.equal(row(ins, 4).l, 'RTR-IN-4 Stage camera');
+  assert.equal(target(ins, 4), 'Stage camera RTR-IN-4', 'an input label written plate first is turned round');
+  assert.equal(needsRename(ins, 4), true);
+  assert.equal(row(ins, 4).plate, 'RTR-IN-4');
+  assert.equal(target(ins, 6), 'Handheld camera RTR-IN-6', 'what the register says is connected is used');
   assert.equal(target(ins, 10), 'RTR-IN-10');
   assert.equal(needsRename(ins, 10), false);
   assert.equal(target(outs, 8), 'RTR-OUT-8 Foyer');
@@ -791,7 +794,7 @@ test('filling in a run on the cabling page writes to the port register and the p
   reg.rtr.out = { 9: { room: 'Balcony', connected: 'Old screen', status: 'fault', notes: 'keep me', want: 'RTR-OUT-10 Balcony' } };
   const p = loadPage({ ...fixture.snapshot(), ports: reg, panels });
   const d = plain(p.cabDraftFor('out', 9));
-  assert.deepEqual(d, { line: 'p1:1', to: 'Balcony wall box', plate: true, mark: 'RTR-OUT-10', connected: 'Old screen', room: 'Balcony' });
+  assert.deepEqual(d, { line: 'p1:1', to: 'Balcony wall box', plate: true, mark: 'RTR-OUT-10', connected: 'Old screen', signal: '', room: 'Balcony', dev: '', spare: false });
   // Saving it unchanged sends nothing
   assert.deepEqual(plain(p.cabApply('out', 9, d)), { panels: false, body: null });
   // Move it to another line, which was patched to a different port, and change what it ends at
@@ -803,7 +806,7 @@ test('filling in a run on the cabling page writes to the port register and the p
   assert.equal(jacks[2].to, 'Booth');
   assert.equal(jacks[1].to, 'Balcony wall box');
   // The status, notes and new label that the page does not show are kept as they were
-  assert.deepEqual(res.body, { set: [{ dev: 'rtr', dir: 'out', port: 9, room: 'Booth', connected: 'Booth monitor', status: 'fault', notes: 'keep me', want: 'RTR-OUT-10 Balcony', plate: '' }] });
+  assert.deepEqual(res.body, { set: [{ dev: 'rtr', dir: 'out', port: 9, room: 'Booth', connected: 'Booth monitor', signal: '', status: 'fault', notes: 'keep me', want: 'RTR-OUT-10 Balcony', plate: '' }] });
   assert.equal(plain(p.cabRuns('out'))[9].end, 'Booth monitor');
   // Unticking the wall plate takes the port off the list of plate ports
   const off = plain(p.cabApply('out', 9, { line: 'p1:2', to: 'Booth', plate: false, mark: '', connected: 'Booth monitor', room: 'Booth' }));
@@ -1014,4 +1017,191 @@ test('the run being edited is drawn with its own values, and what is still asked
   const out = p.cabRowFlowHtml({ dir: 'out', n: 0, no: 1, l: 'MON 1', endAuto: 'Stage monitor' }, {});
   assert.ok(out.includes('Router output 1') && out.includes('Ends at') && out.includes('Stage monitor') && out.includes('→'));
   assert.ok(!/far end/.test(empty + out));
+});
+
+test('the equipment on a run can be picked from the Devices page, and is saved on the device', () => {
+  const snap = fixture.snapshot();
+  const p = loadPage({ ...snap,
+    mons: [{ id: 'mon-1', name: 'SCOPE-A', place: 'Main hall, FOH', feeds: [], up: true }, { id: 'mon-2', name: 'SCOPE-A', place: 'Lobby', feeds: [], up: true }],
+    ndis: [{ id: 'ndi-1', kind: 'encoder', name: 'ENC-A', place: 'Rack', feed: 2, up: true }, { id: 'ndi-2', kind: 'decoder', name: 'DEC-A', place: 'Lobby', up: true }],
+    ports: { ...snap.ports, rtr: { in: { 20: { connected: 'Handheld camera' }, 21: { connected: 'handheld camera' }, 22: { connected: 'Crane camera' } }, out: { 30: { connected: 'Stage screen' } } } } });
+  const vals = (dir, n) => plain(p.cabDevChoices(dir, n)).map(c => c.v);
+  // An output can feed a monitor, a recorder's input, a converter's input or an encoder; a decoder is not offered
+  assert.deepEqual(vals('out', 12), ['mon:mon-1', 'mon:mon-2', 'deck:rec-1', 'conv:conv-1', 'ndi:ndi-1']);
+  // Only what sends a picture back can be on an input
+  assert.deepEqual(vals('in', 12), ['deck:rec-1', 'conv:conv-1']);
+  // A device with one input says where it is now, because picking it moves it
+  const by = v => plain(p.cabDevChoices('out', 12)).find(c => c.v === v);
+  assert.equal(by('deck:rec-1').note, 'now on router out 5');
+  assert.equal(by('ndi:ndi-1').note, 'now on router out 3');
+  assert.equal(by('mon:mon-1').note, '');
+  assert.equal(plain(p.cabDevChoices('out', 4)).find(c => c.v === 'deck:rec-1').note, '');
+  // The pick is sent as the same change the Devices page makes
+  assert.deepEqual(plain(p.cabDevBody('out', 12, 'mon:mon-2')), { action: 'mon-link', id: 'mon-2', op: 'add', port: 12 });
+  assert.deepEqual(plain(p.cabDevBody('out', 12, 'deck:rec-1')), { action: 'deck-feed', id: 'rec-1', port: 12 });
+  assert.deepEqual(plain(p.cabDevBody('out', 12, 'conv:conv-1')), { action: 'conv-link', id: 'conv-1', list: 'feeds', op: 'add', port: 12 });
+  assert.deepEqual(plain(p.cabDevBody('out', 12, 'ndi:ndi-1')), { action: 'ndi-feed', id: 'ndi-1', feed: 12 });
+  assert.deepEqual(plain(p.cabDevBody('in', 12, 'deck:rec-1')), { action: 'deck-ret-add', id: 'rec-1', port: 12 });
+  assert.deepEqual(plain(p.cabDevBody('in', 12, 'conv:conv-1')), { action: 'conv-link', id: 'conv-1', list: 'returns', op: 'add', port: 12 });
+  // Nothing picked, a device that is not in the list, or one that cannot be on an input: nothing is sent
+  assert.equal(p.cabDevBody('out', 12, ''), null);
+  assert.equal(p.cabDevBody('out', 12, 'mon:gone'), null);
+  assert.equal(p.cabDevBody('in', 12, 'mon:mon-1'), null);
+  // Two devices with one name are told apart by their place
+  const sel = p.cabDevSelectHtml('out', 12, 'mon:mon-2');
+  assert.ok(sel.includes('SCOPE-A · Main hall, FOH') && sel.includes('SCOPE-A · Lobby'));
+  assert.ok(sel.includes('value="mon:mon-2" selected'));
+  assert.ok(sel.includes('REC-A record input · Rack (now on router out 5)'));
+  // Names already typed are offered once each, whatever their capitals
+  assert.deepEqual(plain(p.cabNames()), ['Crane camera', 'Handheld camera', 'Stage screen']);
+  // The picture of the run shows the pick and its place before anything is saved
+  const row = { dir: 'out', n: 12, no: 13, l: 'OUT 13', end: '', endAuto: '', where: '', whereAuto: '' };
+  const pic = p.cabRowFlowHtml(row, { dev: 'mon:mon-2' });
+  assert.ok(pic.includes('SCOPE-A') && pic.includes('Lobby') && !pic.includes('st ask'));
+});
+
+test('a run with nothing plugged in can be said so, and then counts as complete', () => {
+  const snap = fixture.snapshot();
+  const reg = { plates: { in: '', out: 'RTR-OUT-{n}', inOn: '', outOn: '10,11' }, rtr: { in: {}, out: { 10: { notes: 'checked', status: 'fault' } } }, sw: { in: {}, out: {} }, rooms: {} };
+  const p = loadPage({ ...snap, ports: reg, panels: [] });
+  const run = n => plain(p.cabRuns('out'))[n];
+  // A wall plate with nothing said about its end is a gap
+  assert.equal(run(9).state, 'gaps');
+  assert.deepEqual(run(9).gaps, ['end', 'where']);
+  // One press marks it, through the port register's Spare status, and names no equipment
+  const res = plain(p.cabMarkEmpty('out', 9));
+  assert.equal(res.panels, false);
+  assert.deepEqual(res.body.set, [{ dev: 'rtr', dir: 'out', port: 9, room: '', connected: '', signal: '', status: 'spare', notes: '', want: '', plate: '' }]);
+  assert.equal(run(9).state, 'done');
+  assert.deepEqual(run(9).gaps, []);
+  // The picture says so, and asks for nothing more
+  const pic = p.cabRowFlowHtml(run(9), plain(p.cabDraftFor('out', 9)));
+  assert.ok(pic.includes('Nothing plugged in') && !pic.includes('st ask'));
+  assert.ok(pic.includes('has nothing plugged in'));
+  // Marking it again changes nothing
+  assert.deepEqual(plain(p.cabMarkEmpty('out', 9)), { panels: false, body: null });
+  // Unticking it in the form takes Spare off, and the gap is back
+  const d = plain(p.cabDraftFor('out', 9));
+  assert.equal(d.spare, true);
+  assert.equal(plain(p.cabApply('out', 9, { ...d, spare: false })).body.set[0].status, '');
+  assert.equal(run(9).state, 'gaps');
+  // Another status and its notes are kept when the form is saved without the tick
+  const k = plain(p.cabDraftFor('out', 10));
+  assert.equal(k.spare, false);
+  const kept = plain(p.cabApply('out', 10, { ...k, room: 'Lobby' })).body.set[0];
+  assert.equal(kept.status, 'fault');
+  assert.equal(kept.notes, 'checked');
+  // A pick from Devices is not sent for a run marked empty
+  assert.equal(plain(p.cabApply('out', 10, { ...k, spare: true, connected: 'Old screen' })).body.set[0].connected, '');
+});
+
+test('a wall plate port is named for the equipment and the plate, in the order the signal travels', () => {
+  const reg = fixture.ports();
+  reg.plates.outOn = '7-12';
+  reg.plates.inOn = '3-4, 6, 10-13';
+  reg.rtr.out[6] = { status: 'spare' };                            // router out 7, labelled "Lobby TV", now empty
+  reg.rtr.out[8] = { status: 'spare', connected: 'Old screen' };   // out 9, "Green Room": empty wins over an old name
+  reg.rtr.out[9] = { connected: 'Side screen' };                   // out 10, labelled with its plate only
+  reg.rtr.in[10] = { connected: 'Crane camera' };                  // in 11, labelled with its plate only
+  reg.rtr.in[11] = { connected: 'Crane camera' };                  // in 12: the same equipment on a second input
+  reg.rtr.in[12] = { connected: 'RTR-IN-13 Organ camera' };        // in 13: typed with the plate in front
+  const snap = fixture.snapshot();
+  const p = loadPage({ ...snap, ports: reg,
+    mons: [{ id: 'mon-1', name: 'SCOPE-A', place: 'Booth', feeds: [10], up: true }, { id: 'mon-2', name: 'SCOPE-B', place: 'Booth', feeds: [11, 11], up: true }] });
+  const ins = p.portRows('rtr', 'in'), outs = p.portRows('rtr', 'out');
+
+  // Nothing plugged in: the plate alone, in either direction
+  assert.equal(target(outs, 7), 'RTR-OUT-7', 'marked as nothing plugged in: back to the plate');
+  assert.equal(needsRename(outs, 7), true);
+  assert.equal(target(outs, 9), 'RTR-OUT-9');
+  assert.equal(target(ins, 10), 'RTR-IN-10');
+
+  // An output leaves the router: plate, then equipment
+  assert.equal(target(outs, 10), 'RTR-OUT-10 Side screen');
+  // An input arrives at the router: equipment, then plate
+  assert.equal(target(ins, 11), 'Crane camera RTR-IN-11');
+  // One piece of equipment on two inputs keeps two different names, because the plate is in each
+  assert.equal(target(ins, 12), 'Crane camera RTR-IN-12');
+  assert.ok(row(ins, 11).checks.indexOf('Name used twice') < 0 && row(ins, 12).checks.indexOf('Name used twice') < 0);
+  // Typed the other way round, it is still said once and in the right order
+  assert.equal(target(ins, 13), 'Organ camera RTR-IN-13');
+
+  // A plate-only label with a monitor recorded on it takes the monitor's name, with the input when it has more than one
+  assert.equal(snap.rtr.outL[10], 'RTR-OUT-11');
+  assert.equal(target(outs, 11), 'RTR-OUT-11 SCOPE-A');
+  assert.equal(target(outs, 12), 'RTR-OUT-12 SCOPE-B SDI 1 and 2');
+
+  // A label already in the agreed order asks for nothing, and still reads as a plate port with its plain name
+  const done = fixture.snapshot();
+  done.rtr.inL[3] = 'Stage camera RTR-IN-4';
+  const q = loadPage(done);
+  assert.equal(target(q.portRows('rtr', 'in'), 4), 'Stage camera RTR-IN-4');
+  assert.equal(needsRename(q.portRows('rtr', 'in'), 4), false);
+  assert.equal(row(q.portRows('rtr', 'in'), 4).plate, 'RTR-IN-4', 'a plate at the end of a label is still found');
+  assert.equal(q.clean('Stage camera RTR-IN-4'), 'Stage camera', 'the plate is left off the name people see');
+  assert.equal(q.clean('RTR-OUT-10 Side screen'), 'Side screen');
+  assert.equal(q.offPlate('GR1 confidence', 'GR1'), 'confidence');
+  assert.equal(q.offPlate('Stage camera RTR-IN-4', 'RTR-IN-4'), 'Stage camera');
+  assert.equal(q.offPlate('Stage camera', 'RTR-IN-4'), 'Stage camera');
+});
+
+test('the list of plate ports is saved before a rename could take the plate out of a label', () => {
+  // Nothing saved: the list is worked out from labels, so it is frozen as it stands
+  const p = loadPage(fixture.snapshot());
+  assert.deepEqual(plain(p.plateFreeze()), { plates: { inOn: '3-4, 6, 10-16', outOn: '8, 10-16' } });
+  // Already saved by an engineer: nothing to do
+  const reg = fixture.ports();
+  reg.plates.inOn = '3-4'; reg.plates.outOn = 'none';
+  assert.equal(loadPage({ ...fixture.snapshot(), ports: reg }).plateFreeze(), null);
+  // The standard is off: nothing to do
+  assert.equal(loadPage(fixture.snapshot({ withPorts: false })).plateFreeze(), null);
+});
+
+test('equipment with more than one output says which one, and a router name over 40 characters is flagged', () => {
+  const reg = fixture.ports();
+  reg.plates.inOn = '3-4, 6, 10-14';
+  reg.plates.outOn = '8, 10-12';
+  reg.rtr.in[10] = { connected: 'Graphics computer', signal: 'Program' };   // in 11
+  reg.rtr.in[11] = { connected: 'Graphics computer', signal: 'Fill' };    // in 12
+  reg.rtr.in[12] = { connected: 'Graphics computer Key', signal: 'key' };   // in 13: already says it
+  reg.rtr.in[13] = { signal: 'Fill' };                                    // in 14: no equipment named
+  reg.rtr.in[8] = { connected: 'Camera A', signal: 'SDI B' };               // in 9, in the rack, no plate
+  reg.rtr.out[9] = { connected: 'Stage screen', signal: 'HDMI 2' };         // out 10
+  reg.rtr.out[10] = { connected: 'A very long name for a confidence monitor', signal: 'SDI 1' }; // out 11
+  const p = loadPage({ ...fixture.snapshot(), ports: reg });
+  const ins = p.portRows('rtr', 'in'), outs = p.portRows('rtr', 'out');
+
+  // An input: equipment, which output, plate
+  assert.equal(target(ins, 11), 'Graphics computer Program RTR-IN-11');
+  assert.equal(target(ins, 12), 'Graphics computer Fill RTR-IN-12');
+  assert.equal(target(ins, 13), 'Graphics computer Key RTR-IN-13', 'not said twice');
+  assert.equal(target(ins, 14), 'RTR-IN-14', 'nothing to add it to: the plate alone');
+  // Off a plate it still follows the equipment
+  assert.equal(target(ins, 9), 'Camera A SDI B');
+  // An output: plate, equipment, which input
+  assert.equal(target(outs, 10), 'RTR-OUT-10 Stage screen HDMI 2');
+
+  // The Videohub takes 40 characters. A longer name is flagged, and is not offered for renaming
+  assert.equal(target(outs, 11).length > 40, true);
+  assert.ok(row(outs, 11).checks.indexOf('Over 40 characters') >= 0);
+  assert.ok(row(outs, 10).checks.indexOf('Over 40 characters') < 0);
+  const offered = plain(p.renameList('rtr')).map(r => r.dir + r.no);
+  assert.ok(offered.indexOf('out10') >= 0 && offered.indexOf('out11') < 0);
+  assert.equal(p.renameCount(), offered.length);
+
+  // The cabling form keeps it, sends it, and drops it when the run is marked empty
+  const d = plain(p.cabDraftFor('in', 10));
+  assert.equal(d.signal, 'Program');
+  assert.deepEqual(plain(p.cabApply('in', 10, d)), { panels: false, body: null }, 'saved unchanged, nothing is sent');
+  assert.equal(plain(p.cabApply('in', 10, { ...d, signal: ' Preview ' })).body.set[0].signal, 'Preview');
+  assert.equal(plain(p.cabApply('in', 10, { ...d, spare: true })).body.set[0].signal, '');
+  // The picture of the run says it with the equipment
+  const run = plain(p.cabRuns('in'))[11];
+  assert.equal(run.signal, 'Fill');
+  assert.ok(p.cabRowFlowHtml(run, plain(p.cabDraftFor('in', 11))).includes('Graphics computer Fill'));
+
+  assert.equal(p.withSignal('Graphics computer', 'Fill'), 'Graphics computer Fill');
+  assert.equal(p.withSignal('Fill', 'fill'), 'Fill');
+  assert.equal(p.withSignal('', 'Fill'), '');
+  assert.equal(p.withSignal('Camera A', ''), 'Camera A');
 });

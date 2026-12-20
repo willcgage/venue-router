@@ -451,7 +451,7 @@ function info(id,label,paras,end){var open=infoOpen===id;
 function infoClose(){if(!infoOpen)return;infoOpen=null;document.querySelectorAll('.infopop.open').forEach(function(x){x.classList.remove('open')});document.querySelectorAll('.infobtn[aria-expanded="true"]').forEach(function(x){x.setAttribute('aria-expanded','false')})}
 function grp(id){return GROUPS.filter(function(g){return g.id===id})[0]}
 function groupOf(d){return GROUPS.filter(function(g){return g.dests.indexOf(d)>=0})[0]}
-function clean(l){return l.replace(/^\d+:\s*/,'').replace(/^RTR-(IN|OUT)-\d+\s+/,'').replace(/^SW (Out|IN) \d+ - /,'')}
+function clean(l){return l.replace(/^\d+:\s*/,'').replace(/^RTR-(IN|OUT)-\d+\s+/,'').replace(/\s+RTR-(IN|OUT)-\d+$/,'').replace(/^SW (Out|IN) \d+ - /,'')}
 var NICE=false;
 function mixName(n){if(NICE)return MIX[n]||'ME '+n+' mix';var re=new RegExp('^ME '+n+' PGM');return SW.inL.filter(function(l){return re.test(l)})[0]||'ME '+n+' PGM'}
 function friendly(l){var pc=portConn('in',l);if(pc)return pc;if(!NICE)return clean(l);if(SRC_NAME[l])return SRC_NAME[l];var c=clean(l);if(SRC_NAME[c])return SRC_NAME[c];var m=/^MV Out 0?(\d+)$/.exec(c);return m?'Multiview '+m[1]:c}
@@ -987,7 +987,7 @@ function parsePorts(text,max){var s={};String(text||'').replace(/[\u2013\u2014]/
 function portsText(set){var a=Object.keys(set).map(Number).sort(function(x,y){return x-y}),out=[],i=0;while(i<a.length){var j=i;while(j+1<a.length&&a[j+1]===a[j]+1)j++;out.push(j>i?(a[i]+1)+'-'+(a[j]+1):String(a[i]+1));i=j+1}return out.join(', ')}
 function plateRaw(dir,n){var p=PORTS.plates[dir]||'';return p?p.replace('{n}',n+1):''}
 function platesSaved(dir){return typeof PORTS.plates[dir+'On']==='string'&&PORTS.plates[dir+'On']!==''}
-function detectPlates(dir){var s={};if(!PORTS.plates[dir])return s;(dir==='in'?RT.inL:RT.outL).forEach(function(l,n){var p=plateRaw(dir,n),m=/^(\d+)\s*[:\-]/.exec(l);if(l===p||l.indexOf(p+' ')===0||l.indexOf(p+'-')===0||(m&&+m[1]===n+1))s[n]=1});return s}
+function detectPlates(dir){var s={};if(!PORTS.plates[dir])return s;(dir==='in'?RT.inL:RT.outL).forEach(function(l,n){var p=plateRaw(dir,n),m=/^(\d+)\s*[:\-]/.exec(l);if(l===p||l.indexOf(p+' ')===0||l.indexOf(p+'-')===0||(l.length>p.length+1&&l.slice(-p.length-1)===' '+p)||(m&&+m[1]===n+1))s[n]=1});return s}
 var PLATE_MEMO={};
 function platePorts(dir){var labels=dir==='in'?RT.inL:RT.outL,m=PLATE_MEMO[dir];
   if(!m||m.labels!==labels||m.on!==PORTS.plates[dir+'On']||m.pat!==PORTS.plates[dir])m=PLATE_MEMO[dir]={labels:labels,on:PORTS.plates[dir+'On'],pat:PORTS.plates[dir],set:!PORTS.plates[dir]?{}:platesSaved(dir)?parsePorts(PORTS.plates[dir+'On'],labels.length):detectPlates(dir)};
@@ -1029,13 +1029,16 @@ function knownEnd(dev,dir,n){
   return ''}
 /* The part of a router label that says what the port is for, with the port number, plate name and status notes taken off */
 function portDesc(n,l){
-  var c=l.replace(/^RTR-(IN|OUT)-\d+[\s-]*/,'').replace(/^SW (Out|IN) \d+(\s*-\s*|$)/,'').replace(/^(Input|Output) \d+$/,'').replace(/\s*\((not working|future[^)]*)\)/ig,''),m=/^(\d+)\s*[:\-]\s*/.exec(c);
+  var c=l.replace(/^RTR-(IN|OUT)-\d+[\s-]*/,'').replace(/\s+RTR-(IN|OUT)-\d+$/,'').replace(/^SW (Out|IN) \d+(\s*-\s*|$)/,'').replace(/^(Input|Output) \d+$/,'').replace(/\s*\((not working|future[^)]*)\)/ig,''),m=/^(\d+)\s*[:\-]\s*/.exec(c);
   if(m&&+m[1]===n+1)c=c.slice(m[0].length);
   return c.trim()}
 /* The standard name for a router port is where its cable goes, then what it carries. Where it goes depends on the port:
      tied to the switcher   the switcher port, then the switcher's own name for it: "SW IN 5 - Graphics"
      to a recorder or converter   left as it is, because its label names the device port: "REC-IN-01"
-     to a wall plate   the plate, then what it is for: "RTR-IN-14 Stage camera"
+     to a wall plate   the equipment and the plate, in the order the signal travels. An input comes from the
+                       equipment, through the plate, to the router: "Stage camera RTR-IN-14". An output leaves the
+                       router, through the plate, to the equipment: "RTR-OUT-52 Side screen". With nothing plugged in,
+                       the plate alone: "RTR-IN-14". The plate is etched on the wall and is never what changes.
      anywhere else   just what it is for: "Multiview 1"
    The switcher's name is the master for a tie, so renaming an input on the switcher changes what is proposed here.
    Nothing is proposed for a direction until its plate pattern is set; that is what switches the standard on.
@@ -1048,30 +1051,54 @@ function proposedLabel(dir,n,l,rec){
   if(dir==='out'&&n<TIE_IN)return tieName('SW IN',n+1,SW.inL[n+1]||'',/^Input \d+$/,conn);
   if(dir==='in'&&n<TIE_OUT)return tieName('SW Out',n+1,SW.outL[n]||'',/^Output \d+$/,conn);
   if(rackEnd(dir,n))return l;
-  var p=plateName(dir,n),d=conn||portDesc(n,l);if(!p)return d;
+  var p=plateName(dir,n),d=withSignal(conn||portDesc(n,l),rec&&rec.signal);if(!p)return d;
+  /* Marked as nothing plugged in: the plate alone, whatever the label said before */
+  if(rec&&rec.status==='spare')return p;
+  d=offPlate(d,p);
   /* A plate with its own marking often is the description: "MON1" on the wall, "MON 1" on the router. Say it once. */
   var np=normName(p).replace(/ /g,''),nd=normName(d).replace(/ /g,'');
-  return !d||nd===np?p:nd.indexOf(np)===0?d:p+' '+d}
+  /* Nothing typed and nothing in the label: what the Devices page knows is on it, or else the plate alone */
+  if(!d||nd===np){d=withSignal(plateDevName(dir,n),rec&&rec.signal);if(!d)return p;nd=normName(d).replace(/ /g,'')}
+  if(nd.indexOf(np)===0||(nd.length>np.length&&nd.slice(-np.length)===np))return d;
+  return dir==='in'?d+' '+p:p+' '+d}
+/* Equipment with more than one output or input says which one this cable is on: "Graphics computer" and "Fill" make
+   "Graphics computer Fill". Nothing is added when the name already ends with it, or when there is no equipment to add it to. */
+function withSignal(d,sig){d=String(d||'').trim();sig=String(sig||'').trim();if(!d||!sig)return d;
+  var lo=d.toLowerCase(),sl=sig.toLowerCase();return lo===sl||lo.slice(-sl.length-1)===' '+sl?d:d+' '+sig}
+/* A name with the plate taken off whichever end it is on, so a label already in either order gives the same description */
+function offPlate(d,p){var lo=String(d).toLowerCase(),pl=String(p).toLowerCase();if(!pl)return d;
+  if(lo.indexOf(pl+' ')===0||lo.indexOf(pl+'-')===0)return d.slice(p.length).replace(/^[\s-]+/,'');
+  if(lo.length>pl.length+1&&lo.slice(-pl.length-1)===' '+pl)return d.slice(0,d.length-p.length).trim();
+  return d}
+/* The name of a monitor or NDI encoder recorded on a router output, for a plate port that has no other name. A monitor
+   with more than one input recorded says which input, so two outputs to one monitor do not share a name. */
+function plateDevName(dir,n){if(dir!=='out')return '';var m=monByFeed(n),e;
+  if(m)return monName(m.m)+((m.m.feeds||[]).length>1?' '+monSdi(m):'');
+  return (e=ndiOut(n))?ndiName(e):''}
 /* The port number a name claims, when the name starts with a plate marking in the venue's pattern: "RTR-OUT-12 Side screen"
    claims output 12. Null when the name does not start with one. */
 function plateNoIn(dir,text){var pat=PORTS.plates[dir];if(!pat||pat.indexOf('{n}')<0)return null;
-  var m=new RegExp('^'+pat.replace(/[.*+?^$()|[\]\\]/g,'\\$&').replace('\\{n\\}','0*(\\d+)').replace('{n}','0*(\\d+)')+'(?!\\d)','i').exec(String(text).trim());return m?+m[1]:null}
+  var core=pat.replace(/[.*+?^$()|[\]\\]/g,'\\$&').replace('\\{n\\}','0*(\\d+)').replace('{n}','0*(\\d+)'),t=String(text).trim();
+  var m=new RegExp('^'+core+'(?!\\d)','i').exec(t)||new RegExp('\\s'+core+'$','i').exec(t);return m?+m[1]:null}
 function portRows(devKey,dir){
   var dev=portDevOf(devKey),isR=dev.key==='rtr',labels=dir==='in'?dev.inL:dev.outL,fed={},recs=portStore(dev.key)[dir]||{},rows=[],seen={};
   if(dir==='in')dev.route.forEach(function(i){fed[i]=(fed[i]||0)+1});
   labels.forEach(function(l,n){
     if(dir==='in'&&(n<dev.first||n>dev.last))return;
     var r=recs[n]||{},prop=isR?proposedLabel(dir,n,l,r):'',target=r.want||prop;
-    rows.push({dev:dev.key,devName:dev.name,dir:dir,n:n,no:dir==='in'?dev.inNo(n):n+1,l:l,plate:isR?plateName(dir,n):'',room:r.room||'',connected:r.connected||'',auto:knownEnd(dev,dir,n),status:r.status||'',notes:r.notes||'',want:r.want||'',prop:prop,target:target,checks:[],
+    rows.push({dev:dev.key,devName:dev.name,dir:dir,n:n,no:dir==='in'?dev.inNo(n):n+1,l:l,plate:isR?plateName(dir,n):'',room:r.room||'',connected:r.connected||'',signal:r.signal||'',auto:knownEnd(dev,dir,n),status:r.status||'',notes:r.notes||'',want:r.want||'',prop:prop,target:target,checks:[],
       now:dir==='in'?(fed[n]?'Feeds '+fed[n]+(fed[n]===1?' output':' outputs'):'Not routed anywhere'):'Showing '+(isR?describe(n).title:(dev.inL[dev.route[n]]||'not reported'))})});
   rows.forEach(function(r){if(r.target){var k=r.target.toLowerCase();seen[k]=(seen[k]||0)+1}});
   rows.forEach(function(r){
     if(r.target&&r.target!==r.l)r.checks.push('Rename');
     if(r.target&&seen[r.target.toLowerCase()]>1)r.checks.push('Name used twice');
     if(isR&&r.want){var pno=plateNoIn(r.dir,r.want);if(pno!==null&&pno!==r.n+1)r.checks.push('Plate number is for port '+pno)}
-    if(!isR&&r.want.length>20)r.checks.push('Over 20 characters')});
+    if(!isR&&r.want.length>20)r.checks.push('Over 20 characters');
+    if(isR&&r.target.length>ROUTER_NAME_MAX)r.checks.push('Over '+ROUTER_NAME_MAX+' characters')});
   return rows}
-function renameCount(){return portRows('rtr','in').concat(portRows('rtr','out')).filter(function(r){return r.checks.indexOf('Rename')>=0}).length}
+/* The longest name a Videohub was found to take. A longer one is flagged and is not offered for renaming. */
+var ROUTER_NAME_MAX=40;
+function renameCount(){return renameList('rtr').length}
 function portsPost(body,msg){
   return fetch('ports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(function(r){
     if(!r.ok)throw 0;portErr='';if(msg)say(msg);return true}).catch(function(){portErr='The port list could not be saved. Try again.';render();return false})}
@@ -1109,7 +1136,7 @@ function readPortsCsv(text,fileName){
     if(dev&&d&&!isNaN(p)){if(d==='out')n=p>=1&&p<=dev.outL.length?p-1:-1;else{for(var i=dev.first;i<=dev.last;i++)if(dev.inNo(i)===p){n=i;break}}}
     if(n<0||seen[dev.key+d+n]){skipped++;return}
     seen[dev.key+d+n]=1;
-    var labels=d==='in'?dev.inL:dev.outL,cur=portStore(dev.key)[d][n]||{},rec={room:cur.room||'',connected:cur.connected||'',status:cur.status||'',notes:cur.notes||'',want:cur.want||'',plate:cur.plate||''},diffs=[];
+    var labels=d==='in'?dev.inL:dev.outL,cur=portStore(dev.key)[d][n]||{},rec={room:cur.room||'',connected:cur.connected||'',signal:cur.signal||'',status:cur.status||'',notes:cur.notes||'',want:cur.want||'',plate:cur.plate||''},diffs=[];
     if(cHw>=0&&(r[cHw]||'').trim()!==labels[n].trim())relabel++;
     fields.forEach(function(f){var v=(r[f.c]||'').trim();
       if(/^\d{1,2}[-\/ ](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(v)||/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(v))dated++;
@@ -1134,10 +1161,15 @@ var renameOpen=false,renameSkip={},renameBusy=false,renameFail=null;
    and only its real inputs: a name over 20 characters cannot be sent, so it is left off the list. */
 function renameList(dev){
   if(dev==='sw')return portRows('sw','in').filter(function(r){return r.checks.indexOf('Rename')>=0&&r.checks.indexOf('Over 20 characters')<0});
-  return portRows('rtr','in').concat(portRows('rtr','out')).filter(function(r){return r.checks.indexOf('Rename')>=0})}
+  return portRows('rtr','in').concat(portRows('rtr','out')).filter(function(r){return r.checks.indexOf('Rename')>=0&&r.checks.indexOf('Over '+ROUTER_NAME_MAX+' characters')<0})}
 function renameWords(dev){return dev==='sw'?{the:'the switcher',one:'input',many:'inputs',title:'Rename on the switcher'}:{the:'the router',one:'port',many:'ports',title:'Rename on the router'}}
+/* Which ports have a plate is worked out from their labels until someone saves the list. A rename can take the plate out
+   of a label, so the list as it stands is saved first. Returns what to send to the port register, or null. */
+function plateFreeze(){var body=null;['in','out'].forEach(function(dir){if(!PORTS.plates[dir]||platesSaved(dir))return;var t=portsText(platePorts(dir))||'none';body=body||{plates:{}};body.plates[dir+'On']=t});return body}
 function renameSend(changes,undo,dev){var w=renameWords(dev);
-  if(renameBusy||!changes.length)return;renameBusy=true;renameFail=null;render();
+  if(renameBusy||!changes.length)return;
+  var fz=(dev||'rtr')==='rtr'?plateFreeze():null;if(fz){Object.keys(fz.plates).forEach(function(k){PORTS.plates[k]=fz.plates[k]});portsPost(fz,'')}
+  renameBusy=true;renameFail=null;render();
   fetch('labels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dev:dev||'rtr',undo:!!undo,changes:changes})}).then(function(r){
     if(r.ok)return r.json();return r.text().then(function(t){throw new Error(t||'Nothing was changed on '+w.the+'.')})}).then(function(j){
     renameBusy=false;renameOpen=false;renameSkip={};renameFail=j.failed&&j.failed.length?j.failed:null;
@@ -1165,7 +1197,7 @@ function renameHtml(dev){
 /* Wall plates: closed, it says in a line or two what is set. Open, it is four boxes and a Save. */
 var plateOpen=false,plateDraft=null;
 function platesHtml(){
-  var on={in:!!PORTS.plates.in,out:!!PORTS.plates.out},h='<section class="card panel"><h2>Wall plates'+info('plates','About wall plates and naming',['Some router ports end at a plate on a wall. The rest go to equipment in the rack.','Saying how the plates are marked switches on the naming check. Every router port is then named for where its cable goes and what it carries: a plate port starts with its plate name, a port tied to the switcher takes the switcher\'s name, and rack equipment keeps a plain name.','The app works out which ports have a plate from their labels. Change that only if a port is missing or should not be there.'])+'</h2>';
+  var on={in:!!PORTS.plates.in,out:!!PORTS.plates.out},h='<section class="card panel"><h2>Wall plates'+info('plates','About wall plates and naming',['Some router ports end at a plate on a wall. The rest go to equipment in the rack.','Saying how the plates are marked switches on the naming check. Every router port is then named the same way. A wall plate port carries the equipment and the plate, in the order the signal travels: an input reads equipment then plate, such as "Stage camera RTR-IN-14", and an output reads plate then equipment, such as "RTR-OUT-52 Side screen". A plate with nothing plugged in is named for the plate alone. A port tied to the switcher takes the switcher\'s name, and rack equipment keeps a plain name.','The plate itself is never renamed: its marking is what is on the wall.','The app works out which ports have a plate from their labels. Change that only if a port is missing or should not be there.'])+'</h2>';
   if(plateOpen&&plateDraft){var d=plateDraft,box=function(k,label,ph,w,hint){return '<div class="field devline"><label class="devk" for="pd-'+k+'">'+label+'</label><input type="text" id="pd-'+k+'" data-pd="'+k+'" value="'+esc(d[k]||'')+'" placeholder="'+ph+'" style="max-width:'+w+'px">'+(hint?'<span class="note">'+hint+'</span>':'')+'</div>'};
     h+='';
     h+=box('in','Input plates are marked','RTR-IN-{n}',200,'{n} is the port number.')+box('inOn','Inputs with a plate','66-96, 113-120',320,'Port numbers and ranges. Leave empty and the app works it out from the labels.');
@@ -1246,7 +1278,7 @@ function renderPorts(){
     h+='<td>'+esc(r.room)+'</td><td>'+(r.connected?esc(r.connected):r.auto?'<span class="empty" title="Known from ties and the Devices page">'+esc(r.auto)+'</span>':'')+'</td><td>'+(r.status?'<span class="chip'+(r.status==='fault'?' warn':'')+'">'+esc(statusText(r.status))+'</span>':'')+'</td><td class="raw" style="font-family:var(--sans);font-size:12px">'+esc(r.now)+'</td><td>'+esc(r.notes)+'</td>';
     h+='<td style="text-align:right">'+(LIVE?'<button type="button" class="btn" data-act="port-edit" data-dev="'+esc(r.dev)+'" data-dir="'+r.dir+'" data-n="'+r.n+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Edit')+'</button>':'')+'</td></tr>';
     if(open){var d=portDraft,f=function(k,label,ph,hint){return '<div class="field devline"><label class="devk" for="pt-'+k+'">'+label+'</label><input type="text" id="pt-'+k+'" data-pt="'+k+'" value="'+esc(d[k]||'')+'" placeholder="'+esc(ph)+'" maxlength="'+(k==='notes'?200:60)+'" style="max-width:'+(k==='notes'?420:260)+'px">'+(hint?'<span class="note">'+hint+'</span>':'')+'</div>'};
-      h+='<tr class="devedit"><td colspan="'+span+'">'+f('room','Location','Main hall, stage left','The room the connected equipment is in, and the location in it.')+f('connected','Connected','Handheld camera',r.auto?'The app already knows this port goes to: '+esc(r.auto)+'.':(r.dir==='in'?'The equipment that sends the picture into this input, such as a camera.':'The equipment this output feeds, such as a monitor.')+(isR&&plates?' It becomes the second part of the standard name.':''));
+      h+='<tr class="devedit"><td colspan="'+span+'">'+f('room','Location','Main hall, stage left','The room the connected equipment is in, and the location in it.')+f('connected','Connected','Handheld camera',r.auto?'The app already knows this port goes to: '+esc(r.auto)+'.':(r.dir==='in'?'The equipment that sends the picture into this input, such as a camera.':'The equipment this output feeds, such as a monitor.')+(isR&&plates?' On a wall plate it goes in the standard name, '+(r.dir==='in'?'in front of':'after')+' the plate.':''))+f('signal',r.dir==='in'?'Which output':'Which input',r.dir==='in'?'Fill':'SDI 2',r.dir==='in'?'For equipment with more than one output: which one this cable is on. It follows the equipment in the standard name.':'For equipment with more than one input: which one this cable is on. It follows the equipment in the standard name.');
       if(isR&&PORTS.plates[r.dir]&&!rackEnd(r.dir,r.n))h+='<div class="field devline"><span class="devk">Wall plate</span><label class="check"><input type="checkbox" id="pt-plate" data-pt-plate="1"'+(d.plate?' checked':'')+'>This port ends at a wall plate</label><span class="note">'+(d.plate?'Its name starts with '+esc(plateRaw(r.dir,r.n))+'.':'Tick this for a port on a wall. Leave it for equipment in the rack.')+'</span></div>';
       if(isR&&PORTS.plates[r.dir]&&!rackEnd(r.dir,r.n)&&d.plate)h+=f('mark','Plate is marked',plateRaw(r.dir,r.n),'What is printed on the plate. Change it only if this plate is not marked '+esc(plateRaw(r.dir,r.n))+'.');
       h+='<div class="field devline"><label class="devk" for="pt-status">Status</label><select id="pt-status" data-pt="status">'+PORT_STATUS.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===(d.status||'')?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></div>';
@@ -1287,21 +1319,45 @@ function cabPlain(dir,l){return dir==='out'?plainOut(l):/^(RTR-IN-\d+|Input \d+|
    and nothing is recorded; unused, a port with a plain name and nothing recorded. */
 function cabRuns(dir){var labels=dir==='in'?RT.inL:RT.outL,recs=PORTS.rtr[dir]||{};
   return labels.map(function(l,n){
-    var r=recs[n]||{},own=rtrJack(dir,n),line=patchOf(dir,n),plate=plateName(dir,n),rack=rackEnd(dir,n),endA=cabEndAuto(dir,n),whereA=cabWhereAuto(dir,n)||(line&&line.jack.to)||'',end=r.connected||'',where=r.room||'',gaps=[];
+    var r=recs[n]||{},own=rtrJack(dir,n),line=patchOf(dir,n),plate=plateName(dir,n),rack=rackEnd(dir,n),endA=cabEndAuto(dir,n),whereA=cabWhereAuto(dir,n)||(line&&line.jack.to)||'',end=r.connected||'',where=r.room||'',gaps=[];var sig=r.signal||'';
     /* A port's own jack with nothing plugged in is open, not half recorded. Nor is a plate that was only worked out
        from a plain label such as "RTR-OUT-12": until someone says which ports have plates, that is an unused port. */
     var started=!!(line||end||where||endA||r.status||r.notes||(plate&&(platesSaved(dir)||!cabPlain(dir,l))));
     if(started&&!rack&&r.status!=='spare'){if(!end&&!endA)gaps.push('end');if(!where&&!whereA)gaps.push('where')}
     if(plate&&!platesSaved(dir)&&cabPlain(dir,l))plate='';
-    return {dir:dir,n:n,no:n+1,l:l,own:own,line:line,plate:plate,rack:rack,end:end,endAuto:endA,where:where,whereAuto:whereA,status:r.status||'',gaps:gaps,state:started?(gaps.length?'gaps':'done'):cabPlain(dir,l)?'unused':'todo'}})}
+    return {dir:dir,n:n,no:n+1,l:l,own:own,line:line,plate:plate,rack:rack,end:end,endAuto:endA,signal:sig,where:where,whereAuto:whereA,status:r.status||'',gaps:gaps,state:started?(gaps.length?'gaps':'done'):cabPlain(dir,l)?'unused':'todo'}})}
 function cabPanelText(r){return r.own&&r.line?jackName(r.own)+' → '+jackName(r.line):r.line?r.line.panel.name+' · '+jackName(r.line):r.own?jackName(r.own):''}
 function cabFarText(r){return r.plate||(r.line&&r.line.jack.to)||''}
 function cabList(){var rows=cabRuns(cabDir),needle=cabQ.trim().toLowerCase();
   if(cabShow!=='all')rows=rows.filter(function(r){return r.state===cabShow});
   if(needle)rows=rows.filter(function(r){return [r.no,r.l,cabPanelText(r),cabFarText(r),r.end||r.endAuto,r.where||r.whereAuto].join(' ').toLowerCase().indexOf(needle)>=0});
   return rows}
+/* The devices on the Devices page that could be at the equipment end of a router port. Picking one records the hookup on
+   the device itself, the same record Devices, Edit writes, so the two pages cannot disagree. note says when a device
+   with one input is already recorded on another output, because a pick moves it. */
+function cabDevChoices(dir,n){var a=[],add=function(v,group,name,place,note){a.push({v:v,group:group,name:name,place:place||'',note:note||''})};
+  if(dir==='out'){
+    MONS.forEach(function(m){add('mon:'+m.id,'Monitors',monName(m),m.place)});
+    DECKS.forEach(function(k){add('deck:'+k.id,'Recorders',deckName(k)+' record input',k.place,k.feed!==null&&k.feed!==undefined&&k.feed!==n?'now on router out '+(k.feed+1):'')});
+    CONVS.forEach(function(c){add('conv:'+c.id,'Converters',convName(c)+' input',c.place)});
+    NDIS.forEach(function(e){if(e.kind!=='encoder')return;var f=ndiFeed(e);add('ndi:'+e.id,'NDI encoders',ndiName(e),e.place,f&&f.o!==n?'now on router out '+(f.o+1):'')})}
+  else{
+    DECKS.forEach(function(k){add('deck:'+k.id,'Recorders',deckName(k)+' playback',k.place)});
+    CONVS.forEach(function(c){add('conv:'+c.id,'Converters',convName(c)+' output',c.place)})}
+  return a}
+function cabDevChoice(dir,n,v){return v?cabDevChoices(dir,n).filter(function(c){return c.v===v})[0]||null:null}
+/* What to send to the Devices record for a pick, or null when nothing was picked */
+function cabDevBody(dir,n,v){var m=/^(mon|deck|conv|ndi):(.+)$/.exec(v||'');if(!m||!cabDevChoice(dir,n,v))return null;var id=m[2],t=m[1];
+  if(dir==='out')return t==='mon'?{action:'mon-link',id:id,op:'add',port:n}:t==='deck'?{action:'deck-feed',id:id,port:n}:t==='conv'?{action:'conv-link',id:id,list:'feeds',op:'add',port:n}:{action:'ndi-feed',id:id,feed:n};
+  return t==='deck'?{action:'deck-ret-add',id:id,port:n}:t==='conv'?{action:'conv-link',id:id,list:'returns',op:'add',port:n}:null}
+/* Names already typed for equipment on other router ports, offered while typing so one thing keeps one spelling */
+function cabNames(){var seen={},a=[];['in','out'].forEach(function(dir){var st=PORTS.rtr[dir]||{};Object.keys(st).forEach(function(k){var c=String(st[k].connected||'').trim(),lo=c.toLowerCase();if(c&&!seen[lo]){seen[lo]=1;a.push(c)}})});
+  return a.sort(function(x,y){return x.toLowerCase()<y.toLowerCase()?-1:1})}
+function cabDevSelectHtml(dir,n,cur){var list=cabDevChoices(dir,n),groups=[],by={};if(!list.length)return '';
+  list.forEach(function(c){if(!by[c.group]){by[c.group]=[];groups.push(c.group)}by[c.group].push(c)});
+  return '<select id="cb-dev" data-cb="dev" aria-label="Or pick from the Devices page"><option value="">Or pick from Devices</option>'+groups.map(function(g){return '<optgroup label="'+esc(g)+'">'+by[g].map(function(c){return '<option value="'+esc(c.v)+'"'+(c.v===cur?' selected':'')+'>'+esc(c.name+(c.place?' · '+c.place:'')+(c.note?' ('+c.note+')':''))+'</option>'}).join('')+'</optgroup>'}).join('')+'</select>'}
 function cabDraftFor(dir,n){var cur=patchOf(dir,n),rec=PORTS.rtr[dir][n]||{};
-  return {line:cur?cur.panel.id+':'+cur.idx:'',to:cur?cur.jack.to:'',plate:!!plateName(dir,n),mark:rec.plate||plateRaw(dir,n),connected:rec.connected||'',room:rec.room||''}}
+  return {line:cur?cur.panel.id+':'+cur.idx:'',to:cur?cur.jack.to:'',plate:!!plateName(dir,n),mark:rec.plate||plateRaw(dir,n),connected:rec.connected||'',signal:rec.signal||'',room:rec.room||'',dev:'',spare:rec.status==='spare'}}
 function cabJack(v){var m=/^(.+):(\d+)$/.exec(v||''),p=m&&PANELS.filter(function(x){return x.id===m[1]})[0],j=p&&p.jacks[+m[2]];return j&&!j.rtr&&!j.none?j:null}
 /* Puts a filled-in run into the two records it belongs to. Returns {panels: whether the panels changed, body: what to
    send to the port register, or null when nothing there changed}. Nothing is sent here. */
@@ -1312,22 +1368,27 @@ function cabApply(dir,n,d){
   if(nj){if(!samePatch(nj.patch,{dir:dir,port:n})){nj.patch={dir:dir,port:n};moved=true}
     var to=String(d.to||'').trim().slice(0,80);if(nj.to!==to){nj.to=to;moved=true}}
   var old=PORTS.rtr[dir][n]||{},mk=String(d.mark||'').trim().slice(0,40),canPlate=!!PORTS.plates[dir]&&!rackEnd(dir,n),was=!!plateName(dir,n);
-  var rec={room:String(d.room||'').trim().slice(0,60),connected:String(d.connected||'').trim().slice(0,60),status:old.status||'',notes:old.notes||'',want:old.want||'',plate:canPlate?(d.plate&&mk&&mk!==plateRaw(dir,n)?mk:''):(old.plate||'')};
-  var same=rec.room===(old.room||'')&&rec.connected===(old.connected||'')&&rec.plate===(old.plate||''),body=null;
+  var st=d.spare===undefined?(old.status||''):d.spare?'spare':old.status==='spare'?'':(old.status||'');
+  var rec={room:String(d.room||'').trim().slice(0,60),connected:d.spare?'':String(d.connected||'').trim().slice(0,60),signal:d.spare?'':String(d.signal===undefined?(old.signal||''):d.signal).trim().slice(0,30),status:st,notes:old.notes||'',want:old.want||'',plate:canPlate?(d.plate&&mk&&mk!==plateRaw(dir,n)?mk:''):(old.plate||'')};
+  var same=rec.room===(old.room||'')&&rec.connected===(old.connected||'')&&rec.signal===(old.signal||'')&&rec.plate===(old.plate||'')&&rec.status===(old.status||''),body=null;
   if(!same||(canPlate&&!!d.plate!==was)){
-    body={set:[{dev:'rtr',dir:dir,port:n,room:rec.room,connected:rec.connected,status:rec.status,notes:rec.notes,want:rec.want,plate:rec.plate}]};
+    body={set:[{dev:'rtr',dir:dir,port:n,room:rec.room,connected:rec.connected,signal:rec.signal,status:rec.status,notes:rec.notes,want:rec.want,plate:rec.plate}]};
     if(canPlate&&!!d.plate!==was){var set={},cur=platePorts(dir);Object.keys(cur).forEach(function(k){set[k]=1});if(d.plate)set[n]=1;else delete set[n];
       body.plates={};body.plates[dir+'On']=portsText(set)||'none';PORTS.plates[dir+'On']=body.plates[dir+'On']}
     /* Shown at once, without waiting for the server to send it back */
-    if(rec.room||rec.connected||rec.status||rec.notes||rec.want||rec.plate)PORTS.rtr[dir][n]=rec;else delete PORTS.rtr[dir][n]}
+    if(rec.room||rec.connected||rec.signal||rec.status||rec.notes||rec.want||rec.plate)PORTS.rtr[dir][n]=rec;else delete PORTS.rtr[dir][n]}
   return {panels:moved,body:body}}
+/* One press on a row: the plate or line is there and nothing is plugged into it. Returns what cabApply returns. */
+function cabMarkEmpty(dir,n){var d=cabDraftFor(dir,n);d.spare=true;return cabApply(dir,n,d)}
 function cabSave(next){
   if(!cabOpen||!cabDraft||!LIVE)return;
   var list=cabList(),at=-1,i;for(i=0;i<list.length;i++)if(list[i].n===cabOpen.n)at=i;
   var res=cabApply(cabOpen.dir,cabOpen.n,cabDraft),nx=next&&at>=0&&list[at+1]?list[at+1]:null;
   if(res.panels)savePanels(res.body?'':'Saved for everyone.');
   if(res.body)portsPost(res.body,'Saved for everyone.');
-  if(!res.panels&&!res.body)say('Nothing was changed.');
+  var devBody=cabDraft.spare?null:cabDevBody(cabOpen.dir,cabOpen.n,cabDraft.dev);
+  if(devBody)devPost(devBody,res.panels||res.body?'':'Saved for everyone.');
+  if(!res.panels&&!res.body&&!devBody)say('Nothing was changed.');
   if(nx){cabOpen={dir:nx.dir,n:nx.n};cabDraft=cabDraftFor(nx.dir,nx.n)}else{cabOpen=null;cabDraft=null;if(next)say('That was the last run in this list.')}
   render();
   if(cabOpen){var f=$('cb-connected');if(f&&f.focus){f.focus();var br=f.getBoundingClientRect();if(br.top<0||br.top>window.innerHeight-200)f.scrollIntoView({block:'center'})}}}
@@ -1374,11 +1435,11 @@ function guideHtml(page,dir){var g=guide(page,dir);if(!g)return '';
   return '<section class="card panel guide"><h2 style="display:flex;justify-content:space-between;align-items:center;gap:12px">'+esc(g.title)+'<button type="button" class="linkbtn" style="font-size:13px" data-act="guide-hide" data-page="'+page+'" aria-expanded="true">Hide</button></h2><p class="note">'+esc(g.text)+'</p>'+flowHtml(g.steps,g.say)+'</section>'}
 /* The one run being edited, drawn with what is recorded for it. A dashed box is something the form is still asking for. */
 function cabRowFlowHtml(r,d){
-  d=d||{};var out=r.dir!=='in',ar=out?'→':'←',end=d.connected||r.end||r.endAuto||'',where=d.room||r.where||r.whereAuto||'',pt=cabPanelText(r),far=cabFarText(r);
+  d=d||{};var out=r.dir!=='in',ar=out?'→':'←',spare=d.spare===undefined?r.status==='spare':!!d.spare,pick=spare?null:cabDevChoice(r.dir,r.n,d.dev),sig=spare?'':String(d.signal===undefined?(r.signal||''):d.signal).trim(),end=spare?'Nothing plugged in':withSignal((pick?pick.name:d.connected)||r.end||r.endAuto||'',sig),where=d.room||(pick&&pick.place)||r.where||r.whereAuto||'',pt=cabPanelText(r),far=cabFarText(r);
   var port=(out?'Router output ':'Router input ')+r.no,endK=out?'Ends at':'Comes from',askEnd=out?'What does this output feed?':'What sends the picture?';
-  var say=(out?port+(r.l?', '+r.l:'')+', feeds '+(end||'equipment not filled in yet'):(end||'Equipment not filled in yet')+' sends its picture into '+port+(r.l?', '+r.l:''))+'. '+(where?'It is in '+where+'.':'Where it is has not been filled in yet.');
+  var say=(spare?port+(r.l?', '+r.l:'')+' has nothing plugged in':out?port+(r.l?', '+r.l:'')+', feeds '+(end||'equipment not filled in yet'):(end||'Equipment not filled in yet')+' sends its picture into '+port+(r.l?', '+r.l:''))+'. '+(where?'It is in '+where+'.':'Where it is has not been filled in yet.');
   var box=function(k,v,ask){return '<div class="st'+(ask?' ask':'')+'"><b>'+esc(k)+'</b>'+esc(v)+'</div>'},a='<span class="ar" aria-hidden="true">'+ar+'</span>';
-  return '<div class="cabflow" role="img" aria-label="'+esc(say)+'">'+box(port,r.l||'no name on the router')+a+box('Rack panel',pt||'not through a panel line')+a+box('Wall plate or end of line',far||'none recorded')+a+box(endK,end||askEnd,!end)+'<span class="in">in</span>'+box('Where',where||'Which room, and where in it?',!where)+'</div>'}
+  return '<div class="cabflow" role="img" aria-label="'+esc(say)+'">'+box(port,r.l||'no name on the router')+a+box('Rack panel',pt||'not through a panel line')+a+box('Wall plate or end of line',far||'none recorded')+a+box(endK,end||askEnd,!end)+'<span class="in">in</span>'+box('Where',where||(spare?'not recorded':'Which room, and where in it?'),!where&&!spare)+'</div>'}
 function cabFlowHtml(dir){var g=guide('cabling',dir);return flowHtml(g.steps,g.say)}
 function cabHtml(){
   var all=cabRuns(cabDir),rows=cabList(),n=function(s){return all.filter(function(r){return r.state===s}).length},h='';
@@ -1392,11 +1453,11 @@ function cabHtml(){
   var miss='<span class="chip warn">Missing</span>',grey=function(t){return '<span class="empty" title="Already known to the app">'+esc(t)+'</span>'};
   rows.forEach(function(r){var open=LIVE&&cabOpen&&cabOpen.dir===r.dir&&cabOpen.n===r.n,pt=cabPanelText(r);
     h+='<tr'+(open?' class="devsel"':'')+'><td class="num">'+r.no+'</td><td>'+esc(r.l)+'</td><td>'+esc(pt)+(r.own&&!r.line?' <span class="empty">nothing plugged in</span>':'')+(r.own&&r.line?'<div class="empty">'+esc(r.line.panel.name)+'</div>':'')+'</td><td>'+esc(cabFarText(r))+'</td>';
-    h+='<td>'+(r.end?esc(r.end):r.endAuto?grey(r.endAuto):r.gaps.indexOf('end')>=0?miss:'')+'</td><td>'+(r.where?esc(r.where):r.whereAuto?grey(r.whereAuto):r.gaps.indexOf('where')>=0?miss:'')+'</td>';
+    h+='<td>'+(r.end?esc(withSignal(r.end,r.signal)):r.endAuto?grey(r.endAuto)+(r.signal?' '+esc(r.signal):''):r.status==='spare'?'<span class="empty">Nothing plugged in</span>':r.gaps.indexOf('end')>=0?miss:'')+'</td><td>'+(r.where?esc(r.where):r.whereAuto?grey(r.whereAuto):r.gaps.indexOf('where')>=0?miss:'')+'</td>';
     h+='<td>'+(r.state==='done'?'<span class="chip ok">'+(r.status==='spare'?'Spare':'Complete')+'</span>':r.state==='gaps'?'<span class="chip warn">'+r.gaps.length+(r.gaps.length===1?' gap':' gaps')+'</span>':r.state==='todo'?'<span class="chip">Nothing recorded</span>':'')+'</td>';
-    h+='<td style="text-align:right;white-space:nowrap">'+(LIVE?'<button type="button" class="btn" data-act="cab-edit" data-dir="'+r.dir+'" data-n="'+r.n+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Fill in')+'</button>':'')+'</td></tr>';
+    h+='<td style="text-align:right">'+(LIVE&&!open&&r.gaps.indexOf('end')>=0?'<button type="button" class="btn" data-act="cab-empty" data-dir="'+r.dir+'" data-n="'+r.n+'" title="The plate or line is there and nothing is plugged into it" style="white-space:nowrap;margin-bottom:6px">Nothing plugged in</button> ':'')+(LIVE?'<button type="button" class="btn" data-act="cab-edit" data-dir="'+r.dir+'" data-n="'+r.n+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Fill in')+'</button>':'')+'</td></tr>';
     if(open){var d=cabDraft,lines=PANELS.some(function(p){return p.jacks.some(function(j){return !j.rtr&&!j.none})});
-      h+='<tr class="devedit"><td colspan="8">'+cabRowFlowHtml(r,d)+'<p class="note" style="margin:4px 0 12px">This run as recorded so far, with the router on the left.'+(r.gaps.length?' A dashed box is still to be filled in below.':'')+'</p>';
+      h+='<tr class="devedit"><td colspan="8">'+cabRowFlowHtml(r,d)+'<p class="note" style="margin:4px 0 12px">This run as recorded so far, with the router on the left.'+(r.gaps.length&&!d.spare?' A dashed box is still to be filled in below.':'')+'</p>';
       h+='<div class="field devline"><label class="devk" for="cb-line">Leaves the rack through</label>';
       if(lines){h+='<select id="cb-line" data-cb="line"><option value="">No patch panel line</option>'+PANELS.map(function(p){var o=p.jacks.map(function(j,k){if(j.rtr||j.none)return '';var v=p.id+':'+k,el=j.patch&&!(j.patch.dir===r.dir&&j.patch.port===r.n);return '<option value="'+esc(v)+'"'+(d.line===v?' selected':'')+'>'+esc(jackName({jack:j,idx:k})+(j.to?' · '+j.to:'')+(el?' (now on '+patchWord(j.patch)+')':''))+'</option>'}).join('');return o?'<optgroup label="'+esc(p.name)+'">'+o+'</optgroup>':''}).join('')+'</select><span class="note">'+(r.own?'This port\'s own jack on the panel is '+esc(jackName(r.own))+'. Choose the line its patch cable goes to.':'The panel line this port is patched to, if it has one.')+'</span>'}
       else h+='<span class="note">No patch panel line is recorded. If this run goes through a panel, add the panel under Patch panels first.</span>';
@@ -1404,8 +1465,11 @@ function cabHtml(){
       if(cabJack(d.line))h+='<div class="field devline"><label class="devk" for="cb-to">The line goes to</label><input type="text" id="cb-to" data-cb="to" value="'+esc(d.to)+'" maxlength="80" placeholder="Wall box behind the stage" style="max-width:340px"><span class="note">Where its fixed cable ends.</span></div>';
       if(PORTS.plates[r.dir]&&!r.rack){h+='<div class="field devline"><span class="devk">Wall plate</span><label class="check"><input type="checkbox" id="cb-plate" data-cb-plate="1"'+(d.plate?' checked':'')+'>This port ends at a wall plate</label></div>';
         if(d.plate)h+='<div class="field devline"><label class="devk" for="cb-mark">Plate is marked</label><input type="text" id="cb-mark" data-cb="mark" value="'+esc(d.mark)+'" maxlength="40" placeholder="'+esc(plateRaw(r.dir,r.n))+'" style="max-width:200px"><span class="note">What is printed on the plate.</span></div>'}
-      h+='<div class="field devline"><label class="devk" for="cb-connected">'+(r.dir==='in'?'Comes from':'Ends at')+'</label><input type="text" id="cb-connected" data-cb="connected" value="'+esc(d.connected)+'" maxlength="60" placeholder="'+(r.dir==='in'?'Handheld camera':'Confidence monitor')+'" style="max-width:260px"><span class="note">'+(r.endAuto?'The app already knows: '+esc(r.endAuto)+'. Fill this in only to say it differently.':r.dir==='in'?'The equipment that sends the picture into this router input, such as a camera.':'The equipment this router output feeds, such as a monitor.')+'</span></div>';
-      h+='<div class="field devline"><label class="devk" for="cb-room">Where</label><input type="text" id="cb-room" data-cb="room" value="'+esc(d.room)+'" maxlength="60" placeholder="Main hall, stage left" style="max-width:260px"><span class="note">'+(r.whereAuto?'The app already has: '+esc(r.whereAuto)+'.':'Pick the room, then type the location in it, such as FOH or stage left.')+'</span></div>';
+      if(!r.endAuto)h+='<div class="field devline"><span class="devk">Nothing plugged in</span><label class="check"><input type="checkbox" id="cb-spare" data-cb-spare="1"'+(d.spare?' checked':'')+'>'+(r.dir==='in'?'Nothing is plugged into this run':'This run ends with nothing plugged in')+'</label><span class="note">For a wall plate or line that is there and empty. The run then counts as complete, marked Spare.</span></div>';
+      var pick=d.spare?null:cabDevChoice(r.dir,r.n,d.dev),sel=r.endAuto||d.spare?'':cabDevSelectHtml(r.dir,r.n,d.dev),names=cabNames();
+      h+='<div class="field devline"><label class="devk" for="cb-connected">'+(r.dir==='in'?'Comes from':'Ends at')+'</label><input type="text" id="cb-connected" data-cb="connected" value="'+esc(pick||d.spare?'':d.connected)+'" maxlength="60" list="cb-names" placeholder="'+(d.spare?'Nothing plugged in':pick?'Picked from Devices':r.dir==='in'?'Handheld camera':'Confidence monitor')+'" style="max-width:260px"'+(pick||d.spare?' disabled':'')+'><datalist id="cb-names">'+names.map(function(x){return '<option value="'+esc(x)+'">'}).join('')+'</datalist>'+sel+'<span class="note">'+(r.endAuto?'The app already knows: '+esc(r.endAuto)+'. Fill this in only to say it differently.':d.spare?'Untick the box above to name what is plugged in.':pick?'Saving records this on the Devices page as well'+(pick.note?', and moves it here: it is '+esc(pick.note)+'.':'.'):(r.dir==='in'?'The equipment that sends the picture into this router input, such as a camera.':'The equipment this router output feeds, such as a monitor.')+(sel?' Type a name, or pick a device the app already lists.':''))+'</span></div>';
+      if(!d.spare)h+='<div class="field devline"><label class="devk" for="cb-signal">'+(r.dir==='in'?'Which output':'Which input')+'</label><input type="text" id="cb-signal" data-cb="signal" value="'+esc(d.signal||'')+'" maxlength="30" placeholder="'+(r.dir==='in'?'Fill':'SDI 2')+'" style="max-width:200px"><span class="note">'+(r.dir==='in'?'Only for equipment with more than one output: which one this cable is on.':'Only for equipment with more than one input: which one this cable is on.')+'</span></div>';
+      h+='<div class="field devline"><label class="devk" for="cb-room">Where</label><input type="text" id="cb-room" data-cb="room" value="'+esc(d.room)+'" maxlength="60" placeholder="Main hall, stage left" style="max-width:260px"><span class="note">'+(r.whereAuto?'The app already has: '+esc(r.whereAuto)+'.':pick&&pick.place?'Leave empty to use the device\'s place: '+esc(pick.place)+'.':pick?'This device has no place yet. Pick the room here, or set it on the Devices page.':d.spare?'Optional here: the room the plate or line is in.':'Pick the room, then type the location in it, such as FOH or stage left.')+'</span></div>';
       h+='<div class="field devline"><span class="devk"></span><button type="button" class="btn primary" data-act="cab-next">Save and go to the next one</button><button type="button" class="btn" data-act="cab-save">Save</button><button type="button" class="btn" data-act="cab-cancel">Cancel</button></div></td></tr>'}});
   if(!rows.length)h+='<tr><td colspan="8">'+(cabQ.trim()||cabShow!=='all'?'No run matches that.':'The router has not reported its ports yet.')+'</td></tr>';
   h+='</tbody></table></div></section>';
@@ -2147,7 +2211,7 @@ document.addEventListener('click',function(e){
     else if(a==='no'){pending=null;renderBar()}
     else if(a==='dismiss'){toast=null;renderBar()}
     else if(a==='mapclear'){mapSel=null;render()}
-    else if(a==='port-edit'){var pe={dev:b.dataset.dev,dir:b.dataset.dir,n:+b.dataset.n};if(portOpen&&portOpen.dev===pe.dev&&portOpen.dir===pe.dir&&portOpen.n===pe.n){portOpen=null;portDraft=null}else{var pr0=portStore(pe.dev)[pe.dir][pe.n]||{};portOpen=pe;portDraft={room:pr0.room||'',connected:pr0.connected||'',status:pr0.status||'',notes:pr0.notes||'',want:pr0.want||'',plate:pe.dev==='rtr'&&!!plateName(pe.dir,pe.n),mark:pe.dev==='rtr'?(pr0.plate||plateRaw(pe.dir,pe.n)):''}}render()}
+    else if(a==='port-edit'){var pe={dev:b.dataset.dev,dir:b.dataset.dir,n:+b.dataset.n};if(portOpen&&portOpen.dev===pe.dev&&portOpen.dir===pe.dir&&portOpen.n===pe.n){portOpen=null;portDraft=null}else{var pr0=portStore(pe.dev)[pe.dir][pe.n]||{};portOpen=pe;portDraft={room:pr0.room||'',connected:pr0.connected||'',signal:pr0.signal||'',status:pr0.status||'',notes:pr0.notes||'',want:pr0.want||'',plate:pe.dev==='rtr'&&!!plateName(pe.dir,pe.n),mark:pe.dev==='rtr'?(pr0.plate||plateRaw(pe.dir,pe.n)):''}}render()}
     else if(a==='rename-open'){renameOpen=true;renameFail=null;render()}
     else if(a==='rename-close'){renameOpen=false;renameSkip={};render()}
     else if(a==='rename-all'){renameSkip={};render()}
@@ -2207,17 +2271,18 @@ document.addEventListener('click',function(e){
     else if(a==='room-rm'){PREFS.roomNames=roomList().filter(function(r){return r!==b.dataset.r});if(!PREFS.roomNames.length)say('The list is empty, so it is worked out from the places in use again.');savePrefs();render()}
     else if(a==='room-add-from'){var rf=$(b.dataset.for);if(rf&&roomAdd(rf.value)){delete placeOther[rf.id];render()}}
     else if(a==='cab-cancel'){cabOpen=null;cabDraft=null;render()}
+    else if(a==='cab-empty'){if(!LIVE)return;var em=cabMarkEmpty(b.dataset.dir,+b.dataset.n);if(em.panels)savePanels(em.body?'':'Saved for everyone.');if(em.body)portsPost(em.body,'Marked as nothing plugged in.');cabOpen=null;cabDraft=null;render()}
     else if(a==='upd-changed'){sawVersion();go('notes')}
     else if(a==='upd-seen'){sawVersion();render()}
     else if(a==='upd-dismiss'){updSeen=UPDATE.latest;try{localStorage.setItem('vr-update-dismissed',updSeen)}catch(e4){}render()}
     else if(a==='guide-hide'||a==='guide-show'){guideSet(b.dataset.page,a==='guide-hide');render();var gb=document.querySelector('.guide [data-page="'+b.dataset.page+'"]');if(gb)gb.focus()}
     else if(a==='cab-save'){cabSave(false)}
     else if(a==='cab-next'){cabSave(true)}
-    else if(a==='port-save'){if(portOpen&&portDraft){var pmk=(portDraft.mark||'').trim(),ps={dev:portOpen.dev,dir:portOpen.dir,port:portOpen.n,room:portDraft.room,connected:portDraft.connected,status:portDraft.status,notes:portDraft.notes,want:portDraft.want,plate:portOpen.dev==='rtr'&&portDraft.plate&&pmk&&pmk!==plateRaw(portOpen.dir,portOpen.n)?pmk:''};var pbody={set:[ps]};if(ps.dev==='rtr'&&PORTS.plates[ps.dir]&&!!portDraft.plate!==!!plateName(ps.dir,ps.port)){var pset={},pcur=platePorts(ps.dir);Object.keys(pcur).forEach(function(k){pset[k]=1});if(portDraft.plate)pset[ps.port]=1;else delete pset[ps.port];pbody.plates={};pbody.plates[ps.dir+'On']=portsText(pset)||'none'}
+    else if(a==='port-save'){if(portOpen&&portDraft){var pmk=(portDraft.mark||'').trim(),ps={dev:portOpen.dev,dir:portOpen.dir,port:portOpen.n,room:portDraft.room,connected:portDraft.connected,signal:(portDraft.signal||'').trim().slice(0,30),status:portDraft.status,notes:portDraft.notes,want:portDraft.want,plate:portOpen.dev==='rtr'&&portDraft.plate&&pmk&&pmk!==plateRaw(portOpen.dir,portOpen.n)?pmk:''};var pbody={set:[ps]};if(ps.dev==='rtr'&&PORTS.plates[ps.dir]&&!!portDraft.plate!==!!plateName(ps.dir,ps.port)){var pset={},pcur=platePorts(ps.dir);Object.keys(pcur).forEach(function(k){pset[k]=1});if(portDraft.plate)pset[ps.port]=1;else delete pset[ps.port];pbody.plates={};pbody.plates[ps.dir+'On']=portsText(pset)||'none'}
       portOpen=null;portDraft=null;portsPost(pbody,'Saved for everyone.');render()}}
     else if(a==='ports-export'){saveFile(portsCsv(),'venue-router-ports.csv')}
     else if(a==='ports-import-drop'){portImport=null;render()}
-    else if(a==='ports-import-save'){if(portImport&&portImport.changes){var pset=portImport.changes.map(function(c){return {dev:c.dev,dir:c.dir,port:c.port,room:c.rec.room,connected:c.rec.connected,status:c.rec.status,notes:c.rec.notes,want:c.rec.want,plate:c.rec.plate}}),pn=pset.length;portImport=null;portsPost({set:pset},pn+(pn===1?' port saved.':' ports saved.'));render()}}
+    else if(a==='ports-import-save'){if(portImport&&portImport.changes){var pset=portImport.changes.map(function(c){return {dev:c.dev,dir:c.dir,port:c.port,room:c.rec.room,connected:c.rec.connected,signal:c.rec.signal||'',status:c.rec.status,notes:c.rec.notes,want:c.rec.want,plate:c.rec.plate}}),pn=pset.length;portImport=null;portsPost({set:pset},pn+(pn===1?' port saved.':' ports saved.'));render()}}
     else if(a==='sys-open'){mapScope=b.dataset.id;mapSel=null;render();window.scrollTo(0,0)}
     else if(a==='sys-space'){space=b.dataset.g;mapScope='rooms';mapSel=null;pick=null;render();window.scrollTo(0,0)}
     else if(a==='dev-edit'){devOpen=devOpen===b.dataset.id?null:b.dataset.id;render()}
@@ -2329,7 +2394,8 @@ document.addEventListener('change',function(e){var t=e.target;
   else if(t.id==='sheet-size'){plateSheetSize=t.value;render()}
   else if(t.id==='cab-show'){cabShow=t.value;cabOpen=null;cabDraft=null;render()}
   else if(t.dataset.cbPlate){if(cabDraft){cabDraft.plate=t.checked;render()}}
-  else if(t.dataset.cb){if(cabDraft){cabDraft[t.dataset.cb]=t.value;if(t.dataset.cb==='line'){var cj=cabJack(t.value);cabDraft.to=cj?cj.to:'';render()}}}
+  else if(t.dataset.cbSpare){if(cabDraft){cabDraft.spare=t.checked;if(t.checked)cabDraft.dev='';render()}}
+  else if(t.dataset.cb){if(cabDraft){cabDraft[t.dataset.cb]=t.value;if(t.dataset.cb==='line'){var cj=cabJack(t.value);cabDraft.to=cj?cj.to:'';render()}else if(t.dataset.cb==='dev'){if(t.value)cabDraft.connected='';render()}}}
   else if(t.dataset.ptPlate){if(portDraft){portDraft.plate=t.checked;render()}}
   else if(t.dataset.pt){if(portDraft)portDraft[t.dataset.pt]=t.value}
   else if(t.dataset.rf){(roomFeedDraft[t.dataset.rfid]=roomFeedDraft[t.dataset.rfid]||{input:'',from:''})[t.dataset.rf]=t.value}
@@ -2393,6 +2459,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,cabFlowHtml:cabFlowHtml,cabRowFlowHtml:cabRowFlowHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,plateFreeze:plateFreeze,plateDevName:plateDevName,withSignal:withSignal,renameList:renameList,offPlate:offPlate,clean:clean,cabFlowHtml:cabFlowHtml,cabRowFlowHtml:cabRowFlowHtml,cabMarkEmpty:cabMarkEmpty,cabDevChoices:cabDevChoices,cabDevBody:cabDevBody,cabNames:cabNames,cabDevSelectHtml:cabDevSelectHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

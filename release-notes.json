@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.18.0",
+    "date": "2026-12-20",
+    "summary": "Names that read from end to end, and quicker filling in on the Cabling page.",
+    "changes": [
+      "Router names for wall plates now follow the signal. An input reads equipment then plate, such as \"Stage camera RTR-IN-14\". An output reads plate then equipment, such as \"RTR-OUT-52 Side screen\". A plate with nothing plugged in is named for the plate alone. Plates themselves are never renamed.",
+      "\"Which output\" and \"Which input\": for equipment with more than one, say which one a cable is on, such as \"Fill\". It follows the equipment in the name, so one device on several ports keeps one name.",
+      "A router name over 40 characters is flagged and is not offered for renaming.",
+      "On the Cabling page, the equipment on a run can be picked from the Devices page as well as typed. A pick is saved on the device, so Devices and Cabling always agree. Names typed on other runs are offered while typing.",
+      "A plate or line with nothing plugged into it can be marked \"Nothing plugged in\", on the row or in the form. It then counts as complete, shown as Spare."
+    ]
+  },
+  {
     "version": "1.17.1",
     "date": "2026-12-20",
     "summary": "Clearer words for the ends of a cable, and a picture of the run being filled in.",

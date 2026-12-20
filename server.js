@@ -623,7 +623,11 @@ function cleanPorts(raw) {
       // plate is what is printed on this port's wall plate, kept only when it differs from the usual marking
       const mark = text(p.plate, 40);
       if (mark) e.plate = mark;
-      if (e.room || e.connected || e.status || e.notes || e.want || e.plate) out[n] = e;
+      // signal says which of the equipment's outputs (on a router input) or inputs (on a router output) this cable is on,
+      // such as "Fill" or "SDI 2", for equipment with more than one
+      const sig = text(p.signal, 30);
+      if (sig) e.signal = sig;
+      if (e.room || e.connected || e.status || e.notes || e.want || e.plate || e.signal) out[n] = e;
     }
     return out;
   };
@@ -734,7 +738,7 @@ async function renameRouterPorts(body) {
     seen.add(key);
     const one = { dir: c.dir, port: c.port, from: labels[c.port], to };
     if (typeof c.from !== 'string' || c.from !== labels[c.port]) failed.push({ ...one, why: 'The router label changed since the list was made.' });
-    else if (!to || to.length > 60 || !/^[\x20-\x7e]+$/.test(to)) failed.push({ ...one, why: 'Use 1 to 60 plain letters, numbers and punctuation.' });
+    else if (!to || to.length > 40 || !/^[\x20-\x7e]+$/.test(to)) failed.push({ ...one, why: 'Use 1 to 40 plain letters, numbers and punctuation.' });
     else if (to !== labels[c.port]) good.push(one);
   }
   if (!good.length && !failed.length) throw new Error('There was nothing to rename.');
@@ -1246,7 +1250,7 @@ http.createServer((req, res) => {
     return;
   }
   if (url === '/ports' && req.method === 'POST') {
-    // { plates?: {in,out}, set?: [{dev, dir, port, room, connected, status, notes, want}] }. dev is "rtr" (the default), "sw" or a
+    // { plates?: {in,out}, set?: [{dev, dir, port, room, connected, signal, status, notes, want}] }. dev is "rtr" (the default), "sw" or a
     // room switcher's id. Each entry replaces that port's record.
     readBody(req, 512 * 1024).then(buf => {
       const raw = JSON.parse(buf.toString('utf8')) || {};

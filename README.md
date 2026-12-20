@@ -13,7 +13,7 @@ There is no installer yet. See [Download and install](#download-and-install) for
 - **System map**: every screen and the full chain feeding it: source, router, switcher, router again, screen. Select a screen to follow its picture from source to screen, or a source to see every screen it is on. It can also draw the whole system on one page, every device and how they are cabled, or every input and output of one device (see below).
 - **Floor plan**: screens and equipment pinned on a plan of the building.
 - **Full patch** (Engineer): every router output and what feeds it, plus naming problems worth a look. Select a column heading to sort by it.
-- **Cabling** (Engineer, a trial): each router port and its whole run on one row: the panel line it leaves the rack through, its wall plate, what it ends at, and where. It shows and saves the same records as Ports and Patch panels, so it can be used beside them or left alone. Runs with something missing are marked, and **Save and go to the next one** moves down the list.
+- **Cabling** (Engineer, a trial): each router port and its whole run on one row: the panel line it leaves the rack through, its wall plate, what it ends at, and where. It shows and saves the same records as Ports and Patch panels, so it can be used beside them or left alone. Runs with something missing are marked, and **Save and go to the next one** moves down the list. The equipment on a run can be typed, or picked from the Devices page; a pick is saved on the device itself, so Devices and Cabling always say the same thing. Names typed on other runs are offered while typing. A plate or line with nothing plugged into it can be marked so, on the row or in the form; it is then complete and shown as Spare, the same Spare status the Ports page has.
 - **Patch panels** (Engineer): a record of the jacks in a rack, where each one goes, and which router port it is patched to. Open jacks are shown, and a patched panel appears as a step in a signal path.
 - **Ports** (Engineer): a register of every port on the router and the switchers: its wall plate, what is plugged in, a status, notes and the name it should carry. It checks every name against a standard, and exports to a spreadsheet and imports back.
 - **Devices**: what is connected, where it is, and what each switcher mix is on.
@@ -457,6 +457,7 @@ The hardware knows a port's label and nothing else. The **Ports** page in the En
 | Hardware label | What the device calls the port now. Read from the device, never changed |
 | Should be | The name the port ought to carry, and whether the hardware label matches it |
 | Location | Where the connected equipment is: a room, a position, a rack |
+| Which output / Which input | For equipment with more than one: which of its outputs or inputs this cable is on |
 | Connected | The equipment on the other end of the cable from this port: what feeds an input, or what an output feeds. Grey text is what the app already knows from ties and the Devices page |
 | Status | Spare, Not working or Planned |
 | Right now | What an output is showing, or how many outputs an input feeds |
@@ -487,16 +488,23 @@ Print with the Print button or the browser's own print command; the menus are le
 
 A port whose label is only its plate name, such as `RTR-IN-66`, is a plate and not an unnamed port. Once "Connected" is filled in for it, that name is shown across the app in place of the plate name, "Named only" stops hiding it, and Full patch stops listing it under Worth a look.
 
-Setting a plate pattern also switches on the naming standard for that direction. Every router port is named for **where its cable goes, then what it carries**. Where it goes depends on the port:
+Setting a plate pattern also switches on the naming standard for that direction. Every router port is named for **where its cable goes and what is on it**. What that name is depends on where the port's cable goes:
 
 | The port's cable goes to | Standard name | Example |
 |---|---|---|
-| A wall plate | The plate name, then what it is for | `RTR-IN-14 Stage camera` |
+| A wall plate on an input | The equipment, then the plate: the order the signal travels into the router | `Stage camera RTR-IN-14` |
+| A wall plate on an output | The plate, then the equipment: the order the signal travels out of the router | `RTR-OUT-52 Side screen` |
+| A wall plate with nothing plugged in | The plate name alone | `RTR-IN-14` |
 | The switcher | The switcher port, then the switcher's own name for it | `SW IN 5 - Graphics`, `SW Out 2 - Program` |
 | A recorder or converter | Left as it is, because its label names the device port | `REC-IN-01`, `TRNX-OUT-1A` |
 | Anywhere else, such as other equipment in the rack | Just what it is for, with no plate name | `Multiview 1` |
 
 The app knows which is which from the ties in `venue.json` and the cabling on the Devices page.
+
+A plate is never renamed: its marking is what is on the wall. The equipment in the name is what is typed under Connected, or else the words already in the label, or else the monitor or encoder recorded on that output. Because the plate is always part of the name, one piece of equipment on several ports still gives each port its own name. A label written the other way round is turned round, not doubled.
+
+**Equipment with more than one output or input.** "Which output" (on an input) or "Which input" (on an output) says which one this cable is on, such as `Fill` or `SDI 2`. It follows the equipment in the name: `Graphics computer Fill RTR-IN-12`. Leave it empty for equipment with only one. It is on the Ports and Cabling forms.
+ A port marked Spare, or "Nothing plugged in" on the Cabling page, goes back to its plate name alone. Wherever the app shows a port's name to people, the plate is left off, whichever end it is on. Before any rename is sent to the router, the app saves the list of ports that have a plate, so a plate port given a short name stays a plate port.
 
 For a port tied to the switcher, **the switcher's name is the master**. Rename an input on the switcher and the router port that feeds it is marked "Rename" with the new name ready. A switcher port still called "Input 12" or "Output 3" adds nothing, so its router port is just `SW IN 12`.
 
@@ -516,6 +524,7 @@ The standard name is shown in grey under "Should be". To give one port a differe
 - **Rename** marks a port whose hardware label is not the name under "Should be".
 - **Name used twice** marks two ports on a device that would carry the same name.
 - **Over 20 characters** marks a new label on a switcher that is longer than its input names allow.
+- **Over 40 characters** marks a router name longer than a Videohub was found to take. It is not offered for renaming until it is shortened.
 - "Only ports to check" keeps just those rows, and the chips above the table count them. Full patch shows the router's total under Worth a look.
 - The switcher and room switchers have no plates, so they are checked only where a new label has been entered.
 - With no plate pattern and no new labels, nothing is checked.
