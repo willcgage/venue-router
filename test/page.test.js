@@ -1205,3 +1205,24 @@ test('equipment with more than one output says which one, and a router name over
   assert.equal(p.withSignal('', 'Fill'), '');
   assert.equal(p.withSignal('Camera A', ''), 'Camera A');
 });
+
+test('a router output that feeds the switcher or a converter is not drawn as a screen', () => {
+  const p = loadPage(fixture.snapshot({ deviceLinks: true }));
+  // Out 2 is tied to switcher input 2: the path ends at the switcher, on that input
+  const tie = plain(p.chainBoxes(p.trace(1), { d: 1 }));
+  const end = tie[tie.length - 1];
+  assert.equal(end.title, 'Switcher');
+  assert.equal(end.kind, 'sw');
+  assert.equal(end.lines[0], 'In 2 · ' + fixture.switcher().inL[2]);
+  assert.match(end.lines[1], /not a screen/);
+  assert.equal(tie.filter(b => /Screen$/.test(b.tag)).length, 0);
+  assert.equal(p.outEndName(1), 'Switcher input 2 (' + fixture.switcher().inL[2] + ')');
+  // Out 6 feeds the converter
+  const cv = plain(p.chainBoxes(p.trace(5), { d: 5 })).slice(-1)[0];
+  assert.match(cv.tag, /Converter$/);
+  assert.equal(cv.lines[0], 'Takes this feed in');
+  assert.equal(p.outEndName(5), cv.title);
+  // A real screen is still a screen, and "is showing" is kept for it
+  assert.match(plain(p.chainBoxes(p.trace(7), { d: 7 })).slice(-1)[0].tag, /Screen$/);
+  assert.equal(p.outEndName(7), null);
+});

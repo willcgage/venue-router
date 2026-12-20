@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.18.1",
+    "date": "2026-12-20",
+    "summary": "The System map no longer draws a switcher input as a screen.",
+    "changes": [
+      "On the System map, a router output that feeds the switcher now ends its path at the switcher, on the input it feeds. It was drawn as a screen \"showing\" its source.",
+      "A router output that feeds a converter ends at that converter in the same way.",
+      "The heading for these paths reads \"is fed by\". \"Is showing\" is kept for screens, recorders, monitors and displays."
+    ]
+  },
+  {
     "version": "1.18.0",
     "date": "2026-12-20",
     "summary": "Names that read from end to end, and quicker filling in on the Cabling page.",
