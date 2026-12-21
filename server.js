@@ -28,29 +28,56 @@ const HOST = process.env.HOST || cfg.host || '127.0.0.1';
 const log = msg => console.log(new Date().toISOString().replace('T', ' ').slice(0, 19) + '  ' + msg);
 
 // Videohub Ethernet Protocol listener. Reads the status dump and every later update block.
+//
+// A connection can die without either end being told, for instance when the network drops for a while. The protocol
+// has a question for that, PING, which changes nothing and is answered with ACK. It is sent every HUB_PING_MS. Once a
+// device has answered one, a later PING that brings nothing back within HUB_PING_WAIT_MS means the connection is dead:
+// it is dropped and made again. A device that has never answered a PING is left alone, in case it does not know the
+// question.
+const HUB_PING_MS = +process.env.VENUE_HUB_PING_MS || 10000, HUB_PING_WAIT_MS = +process.env.VENUE_HUB_PING_WAIT_MS || 5000;
 function hub(ip, onChange) {
-  const st = { model: null, name: null, inL: [], outL: [], route: [], lock: [], up: false };
+  // own: the lock was set from this computer's address. take: a change to that output waits for the Take button.
+  // present: false when the device says no router is attached, 'update' when it says its software must be updated.
+  const st = { model: null, name: null, inL: [], outL: [], route: [], lock: [], own: [], take: [], present: null, up: false };
   let buf = '', closed = false, sock = null, waiting = null;
-  Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; if (sock) sock.destroy(); } });
-  // The only thing this app ever writes to a device: new names for ports. list is [{port, to}], counted from 0.
+  // The device answers in the order it was asked, so answers are matched to questions by a queue: 'ping' or 'rename'
+  let asked = [], pingKnown = false, pingWait = null;
+  const ping = setInterval(() => {
+    if (!sock || !st.up || asked.indexOf('ping') >= 0) return;
+    const s = sock;
+    asked.push('ping');
+    s.write('PING:\n\n');
+    clearTimeout(pingWait);
+    pingWait = setTimeout(() => { if (pingKnown && sock === s && asked.indexOf('ping') >= 0) { log('Router connection to ' + ip + ' went silent; connecting again.'); s.destroy(); } }, HUB_PING_WAIT_MS);
+  }, HUB_PING_MS);
+  Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearInterval(ping); clearTimeout(pingWait); if (sock) sock.destroy(); } });
+  // The only thing this app ever changes on a device: new names for ports. list is [{port, to}], counted from 0.
   // The device answers ACK or NAK, then reports the new labels itself, which is what updates st.
   Object.defineProperty(st, 'setLabels', { enumerable: false, value: (dir, list) => new Promise((resolve, reject) => {
     if (!sock || !st.up) return reject(new Error('The router is not answering.'));
     if (waiting) return reject(new Error('Another rename is still being sent. Try again in a moment.'));
     const t = setTimeout(() => { waiting = null; reject(new Error('The router did not confirm the change.')); }, 5000);
     waiting = ok => { clearTimeout(t); ok ? resolve() : reject(new Error('The router refused the change.')); };
+    asked.push('rename');
     sock.write((dir === 'in' ? 'INPUT LABELS:' : 'OUTPUT LABELS:') + '\n' + list.map(c => c.port + ' ' + c.to).join('\n') + '\n\n');
   }) });
   function block(lines) {
     const head = lines[0].replace(/:$/, '');
-    if (head === 'ACK' || head === 'NAK') { if (waiting) { const w = waiting; waiting = null; w(head === 'ACK'); } return; }
+    if (head === 'ACK' || head === 'NAK') {
+      // Any answer to a PING shows the device is there. Only ACK shows it knows the question.
+      if (asked.shift() === 'ping') { if (head === 'ACK') pingKnown = true; return; }
+      if (waiting) { const w = waiting; waiting = null; w(head === 'ACK'); }
+      return;
+    }
     const each = fn => lines.slice(1).forEach(l => { const m = l.match(/^(\d+) (.*)$/); if (m) fn(+m[1], m[2]); });
     if (head === 'INPUT LABELS') each((i, v) => (st.inL[i] = v));
     else if (head === 'OUTPUT LABELS') each((i, v) => (st.outL[i] = v));
     else if (head === 'VIDEO OUTPUT ROUTING') each((i, v) => (st.route[i] = +v));
-    else if (head === 'VIDEO OUTPUT LOCKS') each((i, v) => (st.lock[i] = v !== 'U'));
+    else if (head === 'VIDEO OUTPUT LOCKS') each((i, v) => { st.lock[i] = v !== 'U'; st.own[i] = v === 'O'; });
+    else if (head === 'TAKE MODE') each((i, v) => (st.take[i] = v === 'true'));
     else if (head === 'VIDEOHUB DEVICE') lines.slice(1).forEach(l => {
       const m = l.match(/^(.*?): (.*)$/);
+      if (m && m[1] === 'Device present') st.present = m[2] === 'true' ? true : m[2] === 'false' ? false : 'update';
       if (m && m[1] === 'Model name') st.model = m[2];
       if (m && m[1] === 'Friendly name') st.name = m[2];
     });
@@ -63,7 +90,7 @@ function hub(ip, onChange) {
     const at = String(ip).split(':');
     const s = sock = net.connect({ host: at[0], port: +at[1] || 9990 });
     s.setKeepAlive(true, 10000);
-    s.on('connect', () => { st.up = true; buf = ''; onChange(); });
+    s.on('connect', () => { st.up = true; buf = ''; asked = []; onChange(); });
     s.on('data', d => {
       buf += d.toString('utf8').replace(/\r/g, '');
       let i;
@@ -90,15 +117,31 @@ function hub(ip, onChange) {
 // 9.0.2). Time and space left are asked for every DECK_ASK_MS instead, and the screens are only told when the time
 // left moves into a different minute. That is right for an overview. A page for running the recorders would want the
 // slot updates back, for that page only.
-const DECK_ASK_MS = +process.env.VENUE_DECK_ASK_MS || 20000;
+const DECK_ASK_MS = +process.env.VENUE_DECK_ASK_MS || 20000, DECK_RETRY_MS = +process.env.VENUE_DECK_RETRY_MS || 3000;
 function deck(ip, onChange) {
-  const st = { model: null, name: null, status: null, clip: null, format: null, inFormat: null, slot: null, remainSec: null, remainBytes: null, totalBytes: null, up: false };
-  let buf = '', closed = false, sock = null;
-  const poll = setInterval(() => { if (sock && st.up) sock.write('slot info\r\ntransport info\r\n'); }, DECK_ASK_MS);
+  // card: what the recorder says about the card in use: empty, mounting, error or mounted. blocked: it cannot be
+  // recorded to. refLocked: whether the recorder is locked to reference. refusing: it turned this app away because too
+  // many things are connected to it already ("120 connection failed").
+  const st = { model: null, name: null, status: null, clip: null, format: null, inFormat: null, slot: null, remainSec: null, remainBytes: null, totalBytes: null,
+    card: null, blocked: null, refLocked: null, refusing: false, up: false };
+  let buf = '', closed = false, sock = null, heard = 0;
+  // Every question here gets an answer, so a recorder that has said nothing for more than two rounds of questions
+  // is a connection that died without closing. It is dropped and made again.
+  const poll = setInterval(() => {
+    if (!sock || !st.up) return;
+    if (Date.now() - heard > DECK_ASK_MS * 2.5) { log('Recorder connection to ' + ip + ' went silent; connecting again.'); sock.destroy(); return; }
+    sock.write('slot info\r\ntransport info\r\n');
+  }, DECK_ASK_MS);
   // What the screens show. Time left counts in whole minutes here, so a second ticking by is not a change.
-  const shown = () => JSON.stringify([st.model, st.name, st.status, st.clip, st.format, st.inFormat, st.slot, st.up, st.totalBytes, st.remainSec === null ? null : Math.floor(st.remainSec / 60)]);
+  const shown = () => JSON.stringify([st.model, st.name, st.status, st.clip, st.format, st.inFormat, st.slot, st.up, st.totalBytes, st.card, st.blocked, st.refLocked, st.refusing, st.remainSec === null ? null : Math.floor(st.remainSec / 60)]);
   let last = '';
   const tell = () => { const now = shown(); if (now !== last) { last = now; onChange(); } };
+  // The one command here that changes a recorder. It is only ever sent when an Engineer asks for it on the Devices
+  // page and confirms; see "deck-reboot" in deviceChange, which is where recording is checked.
+  Object.defineProperty(st, 'reboot', { enumerable: false, value: () => {
+    if (!sock || !st.up) throw new Error('The recorder is not answering, so it cannot be restarted from here.');
+    sock.write('reboot\r\n');
+  } });
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearInterval(poll); if (sock) sock.destroy(); } });
   function block(lines) {
     while (lines.length && !/:$/.test(lines[0])) lines.shift();   // one-line replies such as "200 ok"
@@ -113,10 +156,13 @@ function deck(ip, onChange) {
       if (kv['video format']) st.format = kv['video format'];
       if (kv['input video format']) st.inFormat = kv['input video format'];
       if (kv['slot name']) st.slot = kv['slot name'];
+      if (kv['reference locked']) st.refLocked = kv['reference locked'] === 'true';
     } else if (m[1] === '202' || m[1] === '502') {
       if (kv['recording time']) st.remainSec = +kv['recording time'];
       if (kv['remaining size']) st.remainBytes = +kv['remaining size'];
       if (kv['total size']) st.totalBytes = +kv['total size'];
+      if (kv.status) st.card = kv.status;
+      if (kv.blocked) st.blocked = kv.blocked === 'true';
     } else return;
     tell();
   }
@@ -126,9 +172,16 @@ function deck(ip, onChange) {
     const at = /^(.*):(\d+)$/.exec(ip);
     const s = sock = net.connect({ host: at ? at[1] : ip, port: at ? +at[2] : 9993 });
     s.setKeepAlive(true, 10000);
-    s.on('connect', () => { st.up = true; buf = ''; s.write('notify: transport: true\r\ndevice info\r\ntransport info\r\nslot info\r\n'); tell(); });
+    // A recorder greets every connection it takes, so it counts as connected once it has said something, and not
+    // before: one that is full says "120 connection failed" and hangs up.
+    let refused = false;
+    s.on('connect', () => { buf = ''; heard = Date.now(); s.write('notify: transport: true\r\ndevice info\r\ntransport info\r\nslot info\r\n'); });
     s.on('data', d => {
-      buf += d.toString('utf8').replace(/\r/g, '');
+      const text = d.toString('utf8').replace(/\r/g, '');
+      heard = Date.now();
+      if (refused || /^120 /m.test(text)) { refused = true; return; }
+      if (!st.up) { st.up = true; st.refusing = false; tell(); }
+      buf += text;
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
         const lines = buf.slice(0, i).split('\n').filter(Boolean);
@@ -137,7 +190,7 @@ function deck(ip, onChange) {
       }
     });
     s.on('error', () => {});
-    s.on('close', () => { st.up = false; if (closed) return; tell(); setTimeout(connect, 3000); });
+    s.on('close', () => { st.up = false; if (closed) return; st.refusing = refused; tell(); setTimeout(connect, DECK_RETRY_MS); });
   }
   connect();
   return st;
@@ -188,9 +241,13 @@ function teranex(ip, onChange) {
 
 // SmartView monitors, over the SmartView Ethernet Protocol (TCP 9992). Listen only: a SmartView sends its state on
 // connect and each change after that, so nothing is ever sent to it.
+const SMARTVIEW_HOLD_MS = +process.env.VENUE_SMARTVIEW_HOLD_MS || 1000, SMARTVIEW_RETRY_MS = +process.env.VENUE_SMARTVIEW_RETRY_MS || 3000;
 function smartview(ip, onChange) {
-  const st = { model: null, name: null, input: null, brightness: null, border: null, lut: null, up: false };
+  // refusing: the unit took the connection and hung up at once without sending anything. It is on the network and
+  // running, and will not talk to this app; another connection to it is the usual reason.
+  const st = { model: null, name: null, input: null, brightness: null, border: null, lut: null, scopes: [], up: false, refusing: false };
   let buf = '', closed = false, sock = null;
+  const set = (up, refusing) => { if (st.up === up && st.refusing === refusing) return; st.up = up; st.refusing = refusing; onChange(); };
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; if (sock) sock.destroy(); } });
   function block(lines) {
     const head = lines[0].replace(/:$/, ''), kv = {};
@@ -201,15 +258,30 @@ function smartview(ip, onChange) {
       if ('Brightness' in kv) st.brightness = +kv.Brightness;
       if ('Border' in kv) st.border = /^none$/i.test(kv.Border) ? null : kv.Border;
       if ('Lut' in kv) st.lut = /^none$/i.test(kv.Lut) ? null : kv.Lut;
-    } else return;
+    } else if (head !== 'MONITOR B') return;
+    // A SmartScope says what each of its screens is showing: a scope, audio meters or the picture. scopes[0] is
+    // screen A and scopes[1] is screen B; a unit that does not say stays an empty list.
+    const scr = head === 'MONITOR A' ? 0 : head === 'MONITOR B' ? 1 : -1;
+    if (scr >= 0 && (kv.ScopeMode || 'AudioChannel' in kv)) {
+      const was = st.scopes[scr] || { mode: null, audio: null };
+      st.scopes[scr] = { mode: kv.ScopeMode || was.mode, audio: 'AudioChannel' in kv && /^\d+$/.test(kv.AudioChannel) ? +kv.AudioChannel : was.audio };
+      if (scr === 1 && !st.scopes[0]) st.scopes[0] = null;
+    }
     onChange();
   }
   function connect() {
     if (closed) return;
-    const s = sock = net.connect({ host: ip, port: 9992 });
+    // An address may carry its own port, which the tests use to reach their pretend monitors
+    const at = String(ip).split(':');
+    const s = sock = net.connect({ host: at[0], port: +at[1] || 9992 });
+    // A connection counts once the unit has sent something or has kept it open for a moment. One that is taken and
+    // dropped straight away is a refusal, and is not shown as connected in between tries.
+    let took = false, kept = false, hold = null;
+    const good = () => { kept = true; clearTimeout(hold); set(true, false); };
     s.setKeepAlive(true, 10000);
-    s.on('connect', () => { st.up = true; buf = ''; onChange(); });
+    s.on('connect', () => { took = true; buf = ''; hold = setTimeout(good, SMARTVIEW_HOLD_MS); });
     s.on('data', d => {
+      good();
       buf += d.toString('utf8').replace(/\r/g, '');
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
@@ -219,7 +291,7 @@ function smartview(ip, onChange) {
       }
     });
     s.on('error', () => {});
-    s.on('close', () => { st.up = false; if (closed) return; onChange(); setTimeout(connect, 3000); });
+    s.on('close', () => { clearTimeout(hold); if (closed) { st.up = false; return; } set(false, took && !kept); setTimeout(connect, SMARTVIEW_RETRY_MS); });
   }
   connect();
   return st;
@@ -251,7 +323,7 @@ function readLive(s) {
 
 // venue.json says where each device is, which rooms have their own switcher, and how rooms are cabled to the core.
 const VENUE_FILE = dataFile('venue.json');
-let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], links: [], roomLinks: [] };
+let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], encs: [], links: [], roomLinks: [] };
 try { venue = { ...venue, ...JSON.parse(fs.readFileSync(VENUE_FILE, 'utf8')) }; } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
 // roomLinks: one room switcher cabled into another, as { from, out, to, input }: output "out" of switcher "from" goes
 // to input "input" of switcher "to". Both counted as the switcher reports them, from 0.
@@ -302,6 +374,65 @@ function probeConv(ip, ms) {
     s.on('data', d => { text += d.toString('utf8'); if (/Model name: .*\r?\n/.test(text)) finish(); });
     s.on('error', finish); s.on('close', finish);
   });
+}
+
+// Blackmagic Streaming Encoder HD and 4K, over the Streaming Encoder Control REST API (http, port 80).
+//
+// Two questions are asked, and nothing is ever sent that changes the encoder: what the product is, and the state of
+// the stream (idle, connecting, streaming, interrupted, with its bitrate, format and how long it has run).
+// The API can also hand out the stream key and the sign-in for the streaming service, from
+// /livestreams/0/activePlatform and the platform lists. Those are never asked for. As a second guard, only the named
+// fields below are copied out of an answer, so nothing else a device sends can reach a browser or a file.
+const ENC_ASK_MS = +process.env.VENUE_ENC_ASK_MS || 5000;
+const ENC_STATES = ['Idle', 'Connecting', 'Streaming', 'Flushing', 'Interrupted'];
+function encAsk(ip, path, ms) {
+  return new Promise(resolve => {
+    const at = String(ip).split(':');
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    const req = http.get({ host: at[0], port: +at[1] || 80, path: '/control/api/v1' + path, timeout: ms, headers: { Accept: 'application/json' } }, res => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', d => { text += d; if (text.length > 20000) req.destroy(); });
+      res.on('end', () => { let body = null; try { body = JSON.parse(text); } catch (e) {} finish({ code: res.statusCode, body: body && typeof body === 'object' ? body : null }); });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => finish({ code: 0, body: null }));
+    req.on('close', () => finish({ code: 0, body: null }));
+  });
+}
+const encText = v => (typeof v === 'string' ? v.slice(0, 60) : null);
+async function probeEnc(ip, ms) {
+  const p = await encAsk(ip, '/system/product', ms);
+  const model = p.code === 200 && p.body ? encText(p.body.productName) : null;
+  return { ip, model, name: p.code === 200 && p.body ? encText(p.body.deviceName) : null, isEnc: /streaming encoder/i.test(model || '') };
+}
+function streamEncoder(ip, onChange) {
+  const st = { model: null, name: null, status: null, bitrate: null, format: null, duration: null, up: false };
+  let closed = false, timer = null, last = '';
+  // Bitrate moves all the time and duration every second. The screens are told when the state changes, when the
+  // bitrate moves by half a megabit, and once a minute for the duration.
+  const shown = () => JSON.stringify([st.model, st.name, st.status, st.format, st.up, st.bitrate === null ? null : Math.round(st.bitrate / 500000), st.duration === null ? null : Math.floor(st.duration / 60)]);
+  const tell = () => { const now = shown(); if (now !== last) { last = now; onChange(); } };
+  Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearTimeout(timer); } });
+  async function ask() {
+    if (closed) return;
+    if (!st.model) { const p = await probeEnc(ip, 3000); if (p.model) { st.model = p.model; st.name = p.name; } }
+    const r = await encAsk(ip, '/livestreams/0', 3000);
+    if (closed) return;
+    if (r.code === 200 && r.body) {
+      st.up = true;
+      st.status = ENC_STATES.includes(r.body.status) ? r.body.status : null;
+      st.bitrate = Number.isFinite(r.body.bitrate) ? r.body.bitrate : null;
+      st.format = encText(r.body.effectiveVideoFormat);
+      st.duration = Number.isFinite(r.body.duration) ? r.body.duration : null;
+    } else if (r.code === 204) { st.up = true; st.status = 'Idle'; st.bitrate = null; st.duration = null; }
+    else st.up = false;
+    tell();
+    timer = setTimeout(ask, ENC_ASK_MS);
+  }
+  ask();
+  return st;
 }
 
 // Magewell Pro Convert (an NDI encoder or decoder), over its own web interface. Whether a unit is there and what
@@ -520,7 +651,7 @@ function firstTimeSetup() {
     log('Venue Router is not set up yet. Open http://localhost:' + PORT + ' on this computer and enter the router and switcher addresses.');
   });
 }
-function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip)); }
+function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip)); }
 
 // Floor plan: pin positions live in floor.json, the plan image in floor-image.bin. Both are local files only.
 const FLOOR_FILE = dataFile('floor.json');
@@ -854,6 +985,7 @@ function push() {
   convs.forEach(c => { ups['Converter ' + (c.st.name || c.id)] = c.st.up; });
   mons.forEach(m => { ups['Monitor ' + (m.st.name || m.id)] = m.st.up; });
   ndis.forEach(n => { ups['NDI converter ' + (n.name || n.id)] = n.st.up; });
+  encs.forEach(e => { ups['Streaming encoder ' + (e.st.name || e.id)] = e.st.up; });
   for (const k of Object.keys(ups)) { if (upSeen[k] !== undefined && upSeen[k] !== ups[k]) log(k + (ups[k] ? ' is answering again.' : ' stopped answering.')); upSeen[k] = ups[k]; }
   const strip = ({ up, ...rest }) => rest;
   const data = { version: VERSION, rtr: strip(rtr), sw: { ...strip(sw), mix }, conn: { rtr: rtr.up, sw: sw.up, mix: mixUp }, normal, pin: !!authCfg,
@@ -864,6 +996,7 @@ function push() {
     decks: decks.map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns, ...d.st, up: d.st.up })),
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
+    encs: encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed, ...e.st, up: e.st.up })),
     ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up, from: ndiShows(n) })), mwSignIn: !!mwAuth,
     update: { latest: update.latest, newer: update.newer, url: update.url, checked: update.checked, error: update.error, notes: update.newer ? update.notes || [] : [] },
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
@@ -873,7 +1006,7 @@ function push() {
   // Device addresses only go to engineers. Everyone else gets the same state without them.
   const taken = '{"taken":"' + new Date().toISOString() + '",';
   lastJson = taken + body.slice(1);
-  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
+  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), encs: data.encs.map(({ ip, ...e }) => e), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
   for (const [res, eng] of clients) res.write('data: ' + (eng ? lastJson : lastPublic) + '\n\n');
 }
 
@@ -886,6 +1019,9 @@ let convs = (venue.convs || []).map(c => ({ id: c.id, place: c.place, ip: c.ip, 
 const saveConvs = () => { venue.convs = convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns })); };
 let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds || [], st: smartview(m.ip, changed) }));
 const saveMons = () => { venue.mons = mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds })); };
+// Streaming encoders. feed is the router output cabled to the encoder's input, counted from 0, or null
+let encs = (venue.encs || []).map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: Number.isInteger(e.feed) && e.feed >= 0 ? e.feed : null, st: streamEncoder(e.ip, changed) }));
+const saveEncs = () => { venue.encs = encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed === undefined ? null : e.feed })); };
 // feed is the router output cabled to an encoder's input, counted from 0, or null
 let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, feed: Number.isInteger(n.feed) && n.feed >= 0 ? n.feed : null, st: magewell(n.ip, changed) }));
 const saveNdis = () => { venue.ndis = ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed === undefined ? null : n.feed })); };
@@ -953,7 +1089,31 @@ async function deviceChange(body) {
     else if (dk) { dk.place = place; saveDecks(); }
     else if (convs.some(x => x.id === body.id)) { convs.find(x => x.id === body.id).place = place; saveConvs(); }
     else if (mons.some(x => x.id === body.id)) { mons.find(x => x.id === body.id).place = place; saveMons(); }
+    else if (encs.some(x => x.id === body.id)) { encs.find(x => x.id === body.id).place = place; saveEncs(); }
     else { const r = rooms.find(x => x.id === body.id); if (!r) throw new Error('That device is no longer in the list.'); r.place = place; venue.rooms.find(x => x.id === r.id).place = place; }
+  } else if (body.action === 'deck-reboot') {
+    // Restarting a recorder stops whatever it is recording. The page asks first, and asks again in stronger words
+    // when it is recording; this is the backstop, judged on what the recorder says at this moment.
+    const dk = decks.find(x => x.id === body.id);
+    if (!dk) throw new Error('That recorder is no longer in the list.');
+    if (!authCfg) throw new Error('Set an Engineer PIN before restarting a device, so that only someone who has entered it can.');
+    const recording = dk.st.status === 'record';
+    if (recording && body.recording !== true) throw new Error((dk.st.name || 'The recorder') + ' is recording. Restarting it stops the recording. Confirm that on the Devices page to go ahead.');
+    dk.st.reboot();
+    log('Restart sent to recorder ' + (dk.st.name || dk.id) + (recording ? ' while it was recording.' : '.'));
+    return;
+  } else if (body.action === 'enc-feed') {
+    const en = encs.find(x => x.id === body.id);
+    if (!en) throw new Error('That encoder is no longer in the list.');
+    const port = body.port === null || body.port === '' || body.port === undefined ? null : +body.port;
+    if (port !== null && !(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router output.');
+    en.feed = port;
+    saveEncs();
+  } else if (body.action === 'remove' && encs.some(x => x.id === body.id)) {
+    const en = encs.find(x => x.id === body.id);
+    en.st.stop();
+    encs = encs.filter(x => x !== en);
+    saveEncs();
   } else if (body.action === 'deck-feed' || body.action === 'deck-ret-add' || body.action === 'deck-ret-rm') {
     const dk = decks.find(x => x.id === body.id);
     if (!dk) throw new Error('That recorder is no longer in the list.');
@@ -1045,6 +1205,14 @@ async function deviceChange(body) {
       let n = 1; while (ndis.some(x => x.id === 'ndi-' + n)) n++;
       ndis.push({ id: 'ndi-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, st: magewell(ip, changed) });
       saveNdis(); saveVenue(); lastBody = ''; changed();
+      return;
+    }
+    if (body.role === 'enc') {
+      const e = await probeEnc(ip, 3000);
+      if (!e.isEnc) throw new Error(e.model ? 'That address answered as ' + e.model + ', which is not a Streaming Encoder.' : 'No Streaming Encoder answered at that address.');
+      let n = 1; while (encs.some(x => x.id === 'enc-' + n)) n++;
+      encs.push({ id: 'enc-' + n, place: place || venue.places.rtr || '', ip, feed: null, st: streamEncoder(ip, changed) });
+      saveEncs(); saveVenue(); lastBody = ''; changed();
       return;
     }
     if (body.role === 'mon') {
@@ -1184,9 +1352,9 @@ http.createServer((req, res) => {
     if (scanning) { res.writeHead(429); res.end('A search is already running. Wait for it to finish.'); return; }
     scanning = true;
     const jobs = [];
-    const deckJobs = [], convJobs = [], monJobs = [], ndiJobs = [];
-    prefixes.forEach(p => { for (let i = 1; i < 255; i++) { jobs.push(probe(p + '.' + i, 1800)); deckJobs.push(probeDeck(p + '.' + i, 1800)); convJobs.push(probeConv(p + '.' + i, 1800)); monJobs.push(probeMon(p + '.' + i, 1800)); ndiJobs.push(probeNdi(p + '.' + i, 2500)); } });
-    Promise.all([Promise.all(jobs), Promise.all(deckJobs), Promise.all(convJobs), Promise.all(monJobs), Promise.all(ndiJobs)]).then(([all, dks, cvs, mns, nds]) => {
+    const deckJobs = [], convJobs = [], monJobs = [], ndiJobs = [], encJobs = [];
+    prefixes.forEach(p => { for (let i = 1; i < 255; i++) { jobs.push(probe(p + '.' + i, 1800)); deckJobs.push(probeDeck(p + '.' + i, 1800)); convJobs.push(probeConv(p + '.' + i, 1800)); monJobs.push(probeMon(p + '.' + i, 1800)); encJobs.push(probeEnc(p + '.' + i, 1800)); ndiJobs.push(probeNdi(p + '.' + i, 2500)); } });
+    Promise.all([Promise.all(jobs), Promise.all(deckJobs), Promise.all(convJobs), Promise.all(monJobs), Promise.all(ndiJobs), Promise.all(encJobs)]).then(([all, dks, cvs, mns, nds, ens]) => {
       scanning = false;
       const known = knownIps();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -1196,7 +1364,8 @@ http.createServer((req, res) => {
           .concat(dks.filter(isDeck).map(d => ({ ip: d.ip, model: d.model, kind: 'deck', known: known.includes(d.ip) })))
           .concat(cvs.filter(c => c.model).map(c => ({ ip: c.ip, model: c.model, kind: 'conv', known: known.includes(c.ip) })))
           .concat(mns.filter(m => m.model).map(m => ({ ip: m.ip, model: m.model, name: m.name, kind: 'mon', known: known.includes(m.ip) })))
-          .concat(nds.filter(n => n.model).map(n => ({ ip: n.ip, model: n.model, kind: 'ndi', known: known.includes(n.ip) }))),
+          .concat(nds.filter(n => n.model).map(n => ({ ip: n.ip, model: n.model, kind: 'ndi', known: known.includes(n.ip) })))
+          .concat(ens.filter(e => e.isEnc).map(e => ({ ip: e.ip, model: e.model, name: e.name, kind: 'enc', known: known.includes(e.ip) }))),
         other: all.filter(d => d.answered && !d.present).length,
       }));
     });

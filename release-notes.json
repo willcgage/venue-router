@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.20.0",
+    "date": "2026-12-20",
+    "summary": "More of what monitors, routers and recorders report, a recorder restart for Engineers, and Streaming Encoder status.",
+    "changes": [
+      "A monitor or recorder that is on the network but turns the app away now reads \"Refusing the connection\", with what to do, in place of \"Not answering\".",
+      "A SmartScope shows what each of its two screens is set to: waveform, vectorscope, audio meters and so on.",
+      "The router is asked every ten seconds whether it is still there, and a connection that has gone silent is made again. The same is done for recorders.",
+      "A router lock set from this computer reads \"Locked from here\". An output that waits for the Take button is marked \"Waits for Take\".",
+      "A recorder shows \"Card error\", \"Card cannot be recorded to\" or \"No card\" when that applies.",
+      "New: \"Restart this recorder\" on the Devices page, under Edit. It needs the Engineer PIN and always asks first. If the recorder is recording, it says so and asks you to confirm stopping the recording.",
+      "New: a Blackmagic Streaming Encoder HD or 4K can be added on the Devices page. It shows whether the stream is up, its bitrate and how long it has run. The stream key is never read."
+    ]
+  },
+  {
     "version": "1.19.0",
     "date": "2026-12-20",
     "summary": "Fill in cabling straight from the System map and Full patch.",

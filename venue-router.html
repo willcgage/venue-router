@@ -307,7 +307,7 @@ function updateText(){
   if(UPDATE.error&&!UPDATE.latest)return 'The last check did not work: '+UPDATE.error;
   if(UPDATE.latest)return 'This is the latest version, '+VERSION+'.';
   return 'Not checked yet.'}
-var DECKS=[],CONVS=[],MONS=[],NDIS=[],MWSIGN=false;
+var DECKS=[],CONVS=[],MONS=[],NDIS=[],ENCS=[],MWSIGN=false;
 /* A Magewell unit, once the app is signed in to it, says whether it is an encoder or a decoder, its NDI name, and for a
    decoder the source it is showing. A decoder's source is matched to an encoder by that NDI name, and an encoder is
    tied to the router by the output recorded as feeding it, so a picture can be followed across the network. */
@@ -380,9 +380,17 @@ function monInputIndex(m){var x=/(\d+)\s*$/.exec(m.input||'');return x?+x[1]-1:n
 function monByFeed(o){for(var i=0;i<MONS.length;i++){var fs=MONS[i].feeds||[],k=fs.indexOf(o);if(k>=0){var all=[];fs.forEach(function(x,n){if(x===o)all.push(n)});return {m:MONS[i],idx:k,all:all}}}return null}
 function monSdi(f){return 'SDI '+f.all.map(function(n){return n+1}).join(' and ')}
 function uniq(a){return a.filter(function(x,i){return a.indexOf(x)===i})}
+/* What a SmartScope says each of its two screens is showing, in plain words. The unit names them A and B. */
+var SCOPE_WORDS={AudioDbfs:'audio meters (dBFS)',AudioDbvu:'audio meters (VU)',Histogram:'histogram',ParadeRGB:'RGB parade',ParadeYUV:'YUV parade',Picture:'picture',Vector100:'vectorscope 100%',Vector75:'vectorscope 75%',WaveformLuma:'waveform'};
+function scopeWord(s){if(!s||!s.mode)return '';var w=SCOPE_WORDS[s.mode]||s.mode;
+  return w+(/^Audio/.test(s.mode)&&s.audio!=null?', channels '+(s.audio*2+1)+' and '+(s.audio*2+2):'')}
+function monScopes(m){return (m.scopes||[]).map(function(s,i){var w=scopeWord(s);return w?'Screen '+(i?'B':'A')+': '+w:''}).filter(Boolean)}
+/* A monitor that is not connected is either not answering at all, or on the network and hanging up on this app. */
+function monDown(m){return m.refusing?'is refusing the connection':'is not answering'}
+var MON_REFUSING='The monitor is on the network but will not talk to Venue Router. Restart the monitor, or close other software connected to it.';
 function monState(o){
   var f=monByFeed(o);if(!f)return null;var m=f.m,sel=monInputIndex(m);
-  if(m.up===false)return {text:monName(m)+' is not answering',cls:'warn',bad:true};
+  if(m.up===false)return {text:monName(m)+' '+monDown(m),cls:'warn',bad:true};
   if(sel!==null&&f.all.indexOf(sel)<0)return {text:monName(m)+' is switched to '+m.input+', not this feed',cls:'warn',bad:true};
   return {text:'On '+monName(m)+(m.border?', '+m.border.toLowerCase()+' border':''),cls:'ok',bad:false}}
 function monChip(o){var s=monState(o);return s?'<span class="chip '+s.cls+'">'+esc(s.text)+'</span>':''}
@@ -398,8 +406,35 @@ function convFeed(c){var m=/(\d+)\s*$/.exec(c.src||''),n=m&&/^SDI/i.test(c.src)?
 function deckByFeed(o){return DECKS.filter(function(k){return k.feed===o})[0]}
 function deckByReturn(i){return DECKS.filter(function(k){return (k.returns||[]).indexOf(i)>=0})[0]}
 function deckName(k){return k.name||k.model||'Recorder'}
+/* A Blackmagic Streaming Encoder: whether the stream is up. Its stream key is never read by the server. */
+function encName(e){return e.name||e.model||'Streaming encoder'}
+function encByFeed(o){return ENCS.filter(function(e){return e.feed===o})[0]||null}
+function encFor(sec){if(sec==null)return '';var m=Math.floor(sec/60);return m<1?'under a minute':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'}
+function encState(e){
+  if(e.up===false)return {text:'Not answering',cls:'warn'};
+  if(e.status==='Streaming')return {text:'Streaming'+(e.bitrate?', '+(e.bitrate/1e6).toFixed(1)+' Mb/s':'')+(e.duration!=null?', for '+encFor(e.duration):''),cls:'rec'};
+  if(e.status==='Connecting')return {text:'Connecting to the stream',cls:'warn'};
+  if(e.status==='Interrupted')return {text:'Stream interrupted',cls:'warn',bad:true};
+  if(e.status==='Flushing')return {text:'Finishing the stream',cls:''};
+  return {text:'Not streaming',cls:''}}
+function encChip(o){var e=encByFeed(o);if(!e)return '';var s=encState(e);return '<span class="chip '+s.cls+'">'+esc(encName(e))+': '+esc(s.text)+'</span>'}
+/* Restarting a recorder: what the confirmation says. It is worded for a recording when there is one. */
+function deckRestartAsk(k){var rec=k.status==='record';
+  return {rec:rec,yes:rec?'Stop the recording and restart':'Restart',
+    text:rec?deckName(k)+' is recording. Restarting it stops the recording, and it is off for about a minute. Restart it anyway?'
+            :'Restart '+deckName(k)+'? It is off for about a minute and cannot record or play until it is back.'}}
+/* A router lock says where it was set: from this app's computer, or from somewhere else. */
+function lockChip(o){if(!RT.lock[o])return '';var own=RT.own&&RT.own[o];
+  return '<span class="chip" title="'+(own?'Locked from the computer Venue Router runs on':'Locked on the router, or from another computer')+'">'+(own?'Locked from here':'Locked')+'</span>'}
+function takeChip(o){return RT.take&&RT.take[o]?'<span class="chip" title="A change to this output waits for the Take button on the router">Waits for Take</span>':''}
+/* What a router or switcher says about itself when it answers but has nothing to show */
+function absentWord(d){return d&&d.present===false?'Reports no router attached':d&&d.present==='update'?'Needs a software update':''}
+var DECK_REFUSING='The recorder is on the network but turned Venue Router away, because too many things are connected to it. Close other software connected to it, or restart the recorder when it is not recording.';
 function deckState(k){
-  if(k.up===false)return {text:'Not answering',cls:'warn'};
+  if(k.up===false)return k.refusing?{text:'Refusing the connection',cls:'warn'}:{text:'Not answering',cls:'warn'};
+  if(k.card==='error')return {text:'Card error',cls:'warn'};
+  if(k.blocked===true&&k.status!=='record')return {text:'Card cannot be recorded to',cls:'warn'};
+  if(k.card==='empty'&&k.status!=='record')return {text:'No card',cls:''};
   if(k.status==='record')return {text:'Recording',cls:'rec'};
   if(k.status==='play'||k.status==='jog'||k.status==='shuttle'||k.status==='forward'||k.status==='rewind')return {text:'Playing'+(k.clip?' clip '+k.clip:''),cls:'ok'};
   return {text:'Not recording',cls:''}}
@@ -419,7 +454,7 @@ function meta(snap){
   COMMON=Array.isArray(snap.common)&&snap.common.length?snap.common.slice():(function(){var a=[];((snap.rtr||{}).inL||[]).forEach(function(l,i){if(a.length<16&&i>=TIE_OUT&&!/^(RTR-IN-\d+|Input \d+)$/.test(l))a.push(i)});return a})();
   var pt=snap.ports||{},pdev=function(d){return {in:(d||{}).in||{},out:(d||{}).out||{}}},prm={};Object.keys(pt.rooms||{}).forEach(function(k){prm[k]=pdev(pt.rooms[k])});
   PORTS={plates:{in:(pt.plates||{}).in||'',out:(pt.plates||{}).out||'',inOn:(pt.plates||{}).inOn,outOn:(pt.plates||{}).outOn},rtr:pdev(pt.rtr),sw:pdev(pt.sw),rooms:prm};newVersion(snap.version||'');VERSION=snap.version||'';noteVersion();UPDATE=snap.update||{latest:'',newer:false,url:'',checked:null,error:'',notes:[]};PANELS=Array.isArray(snap.panels)?JSON.parse(JSON.stringify(snap.panels)):[];RENAMES=Array.isArray(snap.renames)?snap.renames:[];
-  DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];MWSIGN=!!snap.mwSignIn;if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
+  DECKS=snap.decks||[];CONVS=snap.convs||[];MONS=snap.mons||[];NDIS=snap.ndis||[];ENCS=snap.encs||[];MWSIGN=!!snap.mwSignIn;if(typeof snap.pin==='boolean'){auth.pinSet=snap.pin;if(!snap.pin)auth.ok=false}ADDR=snap.addr||{};if(snap.prefs)setPrefs(snap.prefs);if(Array.isArray(snap.spaces))GROUPS=JSON.parse(JSON.stringify(snap.spaces));if(snap.floor)FLOOR={pins:snap.floor.pins||{},hasImage:!!snap.floor.hasImage,v:snap.floor.v||0};ROOMS=snap.rooms||[];
   /* Two switchers in one room are told apart by model. r.where keeps the plain place for editing. */
   (function(){var n={};ROOMS.forEach(function(r){n[r.place]=(n[r.place]||0)+1});ROOMS.forEach(function(r){r.where=r.place;if(n[r.place]>1)r.place=r.place+' · '+String(r.model||r.name||r.id).replace(/^ATEM\s+/,'')})})();LINKS=snap.links||[];ROOMLINKS=snap.roomLinks||[];PLACES={};var p=snap.places||{};Object.keys(p).forEach(function(k){PLACES[k]=p[k]});ROOMS.forEach(function(r){PLACES[r.id]=r.place});DECKS.forEach(function(k){PLACES[k.id]=k.place});CONVS.forEach(function(c){PLACES[c.id]=c.place});MONS.forEach(function(m){PLACES[m.id]=m.place})}
 meta(SNAP);
@@ -549,7 +584,12 @@ function findings(){
   PANELS.forEach(function(p){var pd=panelStats(p).diff;if(pd)f.push({nav:'panels',t:p.name+': '+pd+(pd===1?' jack is':' jacks are')+' not patched as normal.'})});
   var rn=renameCount();if(rn)f.push({nav:'ports',t:rn+(rn===1?' router port is':' router ports are')+' not named to the standard.'});
   RT.inL.forEach(function(l,i){if(/not working/i.test(l))f.push({t:'Router in '+(i+1)+' is labelled "'+l+'".'})});
-  MONS.forEach(function(m){if(m.up===false)f.push({t:monName(m)+' is not answering.'});else{var sel=monInputIndex(m);if(sel!==null&&(m.feeds||[]).length&&m.feeds[sel]==null)f.push({t:monName(m)+' is switched to '+m.input+', which is not cabled from the router.'})}});
+  ENCS.forEach(function(e){if(e.up===false)f.push({t:encName(e)+' is not answering.'});else if(e.status==='Interrupted')f.push({t:encName(e)+' reports the stream is interrupted.'})});
+  if(absentWord(RT))f.push({nav:'devices',t:'The main router answers but '+(RT.present===false?'reports no router attached.':'says its software needs updating.')});
+  DECKS.forEach(function(k){if(k.up===false&&k.refusing)f.push({t:deckName(k)+' is refusing the connection. Too many things are connected to it.'});
+    else if(k.up!==false&&k.card==='error')f.push({t:deckName(k)+' reports a card error.'});
+    else if(k.up!==false&&k.blocked===true)f.push({t:deckName(k)+' has a card that cannot be recorded to.'})});
+  MONS.forEach(function(m){if(m.up===false)f.push({t:monName(m)+' '+monDown(m)+'.'+(m.refusing?' Restart it, or close other software connected to it.':'')});else{var sel=monInputIndex(m);if(sel!==null&&(m.feeds||[]).length&&m.feeds[sel]==null)f.push({t:monName(m)+' is switched to '+m.input+', which is not cabled from the router.'})}});
   NDIS.forEach(function(n){if(n.up===false)f.push({t:ndiName(n)+' is not answering.'})});
   (function(){var rf=NDIS.filter(function(n){return n.up!==false&&n.signIn==='failed'}).length;if(rf)f.push({nav:'devices',t:rf+(rf===1?' Magewell unit':' Magewell units')+' refused the saved sign-in. Check the user name and password on the Devices page.'})})();
   CONVS.forEach(function(c){if(c.up===false)f.push({t:convName(c)+' is not answering.'});else if(c.pattern)f.push({t:convName(c)+' has a test pattern on ('+c.pattern+').'});else if(c.signal===false)f.push({t:convName(c)+' has no signal on its '+(c.src||'')+' input.'})});
@@ -772,7 +812,7 @@ function roomHtml(id,back){
     h+='</div></section>';return h}
   h+=(g.modes.length?'<div class="presets">'+presetsHtml(g,true)+'</div>':'')+'</div><div class="cols"><section class="card"><div class="rows">';
   g.dests.forEach(function(d){var s=describe(d);
-    h+='<div class="row'+(pick===d?' sel':'')+'" data-dest="'+d+'" tabindex="0" role="button" aria-pressed="'+(pick===d)+'"><div class="nm"><b>'+esc(outName(d))+'</b>'+(role==='engineer'?'<small>Router out '+(d+1)+' · '+esc(RT.outL[d])+'</small>':'')+'</div><div class="now"><b>'+esc(s.title)+'</b>'+(s.sub?'<small>'+esc(s.sub)+'</small>':'')+'</div><div class="tags">'+(drifted(d)?'<span class="chip warn">Changed</span>':'')+(RT.lock[d]?'<span class="chip">Locked</span>':'')+(ndiOut(d)?'<span class="chip">NDI encoder</span>':'')+deckChip(d)+monChip(d)+'<button type="button" class="linkbtn" data-act="trace" data-d="'+d+'">Signal path</button></div></div>'+ndiUnder(d,false)});
+    h+='<div class="row'+(pick===d?' sel':'')+'" data-dest="'+d+'" tabindex="0" role="button" aria-pressed="'+(pick===d)+'"><div class="nm"><b>'+esc(outName(d))+'</b>'+(role==='engineer'?'<small>Router out '+(d+1)+' · '+esc(RT.outL[d])+'</small>':'')+'</div><div class="now"><b>'+esc(s.title)+'</b>'+(s.sub?'<small>'+esc(s.sub)+'</small>':'')+'</div><div class="tags">'+(drifted(d)?'<span class="chip warn">Changed</span>':'')+lockChip(d)+(ndiOut(d)?'<span class="chip">NDI encoder</span>':'')+deckChip(d)+monChip(d)+'<button type="button" class="linkbtn" data-act="trace" data-d="'+d+'">Signal path</button></div></div>'+ndiUnder(d,false)});
   h+='</div></section><aside class="card panel">';
   if(pick===null)h+='<h2>Change what a screen shows</h2><p class="empty">Select a screen on the left, then choose a source here. You can also drag a source onto a screen.</p>';
   else h+='<h2>Choose a source for '+esc(outName(pick))+'</h2>';
@@ -1020,6 +1060,7 @@ function knownEnd(dev,dir,n){
     return ''}
   if(n<TIE_IN)return 'Switcher in '+(n+1)+' · '+(SW.inL[n+1]||'');
   if((k=deckByFeed(n)))return deckName(k)+' record input';
+  if((c=encByFeed(n)))return encName(c)+' input';
   c=CONVS.filter(function(x){return (x.feeds||[]).indexOf(n)>=0})[0];if(c)return convName(c)+' input';
   if((m=monByFeed(n)))return monName(m.m)+' '+monSdi(m);
   r=LINKS.filter(function(l){return l.rtrOut===n})[0];if(r&&PLACES[r.room])return PLACES[r.room]+' switcher';
@@ -1044,7 +1085,7 @@ function portDesc(n,l){
    Nothing is proposed for a direction until its plate pattern is set; that is what switches the standard on.
    Which ports have a plate is a separate question: see platePorts. */
 /* A port tied to the switcher, a recorder or a converter is never a wall-plate port */
-function rackEnd(dir,n){return dir==='out'?(n<TIE_IN||!!deckByFeed(n)||CONVS.some(function(c){return (c.feeds||[]).indexOf(n)>=0})):(n<TIE_OUT||!!deckByReturn(n)||!!convByReturn(n))}
+function rackEnd(dir,n){return dir==='out'?(n<TIE_IN||!!deckByFeed(n)||!!encByFeed(n)||CONVS.some(function(c){return (c.feeds||[]).indexOf(n)>=0})):(n<TIE_OUT||!!deckByReturn(n)||!!convByReturn(n))}
 function tieName(word,n,name,plain,conn){var d=conn||(plain.test(name)?'':name);return word+' '+n+(d?' - '+d:'')}
 function proposedLabel(dir,n,l,rec){
   var conn=rec&&rec.connected;if(!PORTS.plates[dir])return '';
@@ -1308,6 +1349,7 @@ function cabWhereAuto(dir,n){var k,c,m,r,ne;
   if(dir==='out'){
     if(n<TIE_IN)return PLACES.sw||'';
     if((k=deckByFeed(n)))return k.place||'';
+    if((c=encByFeed(n)))return c.place||'';
     c=CONVS.filter(function(x){return (x.feeds||[]).indexOf(n)>=0})[0];if(c)return c.place||'';
     if((m=monByFeed(n)))return m.m.place||'';
     r=LINKS.filter(function(l){return l.rtrOut===n})[0];if(r&&PLACES[r.room])return PLACES[r.room];
@@ -1343,6 +1385,7 @@ function cabDevChoices(dir,n){var a=[],add=function(v,group,name,place,note){a.p
     MONS.forEach(function(m){add('mon:'+m.id,'Monitors',monName(m),m.place)});
     DECKS.forEach(function(k){add('deck:'+k.id,'Recorders',deckName(k)+' record input',k.place,k.feed!==null&&k.feed!==undefined&&k.feed!==n?'now on router out '+(k.feed+1):'')});
     CONVS.forEach(function(c){add('conv:'+c.id,'Converters',convName(c)+' input',c.place)});
+    ENCS.forEach(function(e){add('enc:'+e.id,'Streaming encoders',encName(e),e.place,e.feed!=null&&e.feed!==n?'now on router out '+(e.feed+1):'')});
     NDIS.forEach(function(e){if(e.kind!=='encoder')return;var f=ndiFeed(e);add('ndi:'+e.id,'NDI encoders',ndiName(e),e.place,f&&f.o!==n?'now on router out '+(f.o+1):'')})}
   else{
     DECKS.forEach(function(k){add('deck:'+k.id,'Recorders',deckName(k)+' playback',k.place)});
@@ -1350,8 +1393,8 @@ function cabDevChoices(dir,n){var a=[],add=function(v,group,name,place,note){a.p
   return a}
 function cabDevChoice(dir,n,v){return v?cabDevChoices(dir,n).filter(function(c){return c.v===v})[0]||null:null}
 /* What to send to the Devices record for a pick, or null when nothing was picked */
-function cabDevBody(dir,n,v){var m=/^(mon|deck|conv|ndi):(.+)$/.exec(v||'');if(!m||!cabDevChoice(dir,n,v))return null;var id=m[2],t=m[1];
-  if(dir==='out')return t==='mon'?{action:'mon-link',id:id,op:'add',port:n}:t==='deck'?{action:'deck-feed',id:id,port:n}:t==='conv'?{action:'conv-link',id:id,list:'feeds',op:'add',port:n}:{action:'ndi-feed',id:id,feed:n};
+function cabDevBody(dir,n,v){var m=/^(mon|deck|conv|ndi|enc):(.+)$/.exec(v||'');if(!m||!cabDevChoice(dir,n,v))return null;var id=m[2],t=m[1];
+  if(dir==='out')return t==='mon'?{action:'mon-link',id:id,op:'add',port:n}:t==='deck'?{action:'deck-feed',id:id,port:n}:t==='conv'?{action:'conv-link',id:id,list:'feeds',op:'add',port:n}:t==='enc'?{action:'enc-feed',id:id,port:n}:{action:'ndi-feed',id:id,feed:n};
   return t==='deck'?{action:'deck-ret-add',id:id,port:n}:t==='conv'?{action:'conv-link',id:id,list:'returns',op:'add',port:n}:null}
 /* Names already typed for equipment on other router ports, offered while typing so one thing keeps one spelling */
 function cabNames(){var seen={},a=[];['in','out'].forEach(function(dir){var st=PORTS.rtr[dir]||{};Object.keys(st).forEach(function(k){var c=String(st[k].connected||'').trim(),lo=c.toLowerCase();if(c&&!seen[lo]){seen[lo]=1;a.push(c)}})});
@@ -1580,6 +1623,7 @@ function convFedBy(d){return CONVS.filter(function(c){return (c.feeds||[]).index
 /* What a router output is called as the end of a path. One that feeds the switcher or a converter is named for that
    input, and is "fed by" its source. Only a screen or a recorder "is showing" something. */
 function outEndName(d){var cv;if(deckByFeed(d)||monByFeed(d)||ndiOut(d))return null;
+  if((cv=encByFeed(d)))return encName(cv);
   if((cv=convFedBy(d)))return convName(cv);
   return d<TIE_IN?'Switcher input '+(d+1)+(SW.inL[d+1]&&!/^Input \d+$/.test(SW.inL[d+1])?' ('+SW.inL[d+1]+')':''):null}
 /* The cable runs on the path to a router output that have something to fill in on the Cabling page: the router input
@@ -1610,7 +1654,8 @@ function chainBoxes(hops,end){
   if(end.room){boxes.push({kind:'end',tag:end.room.place,title:end.room.outL[end.out],lines:['Leaves the switcher here']})}
   else{var d=end.d,mon=monByFeed(d),rec=deckByFeed(d),g2=groupOf(d),pjOut=patchOf('out',d),cvF;
     if(pjOut)boxes.push(panelBox(pjOut));
-    if(rec){var rs=deckState(rec);boxes.push({kind:'end',tag:(rec.place?rec.place+' · ':'')+'Recorder',title:deckName(rec),lines:['Records this feed',deckLine(rec)],warn:rs.cls==='warn'||rs.cls==='bad'})}
+    if(encByFeed(d)){var en=encByFeed(d),es=encState(en);boxes.push({kind:'end',tag:(en.place?en.place+' · ':'')+'Streaming encoder',title:encName(en),lines:['Sends this feed to the stream',es.text],warn:es.cls==='warn'})}
+    else if(rec){var rs=deckState(rec);boxes.push({kind:'end',tag:(rec.place?rec.place+' · ':'')+'Recorder',title:deckName(rec),lines:['Records this feed',deckLine(rec)],warn:rs.cls==='warn'||rs.cls==='bad'})}
     else if(mon){var ms=monState(d);boxes.push({kind:'end',tag:(mon.m.place?mon.m.place+' · ':'')+'Monitor',title:monName(mon.m),lines:[ms&&ms.bad?ms.text:'Showing this feed on '+monSdi(mon)],warn:!!(ms&&ms.bad)})}
     else if(ndiOut(d)){var ne=ndiOut(d),on=ndiShownOn(ne);if(end.ndi)on=on.filter(function(x){return x.id===end.ndi});
       boxes.push({kind:'dev',tag:(ne.place?ne.place+' · ':'')+'NDI encoder',title:ndiName(ne),lines:[ne.ndiName?'Sends as "'+ne.ndiName+'"':'On the network'].concat(drifted(d)?['Its feed differs from '+refName()]:[]),warn:drifted(d)});
@@ -1650,6 +1695,7 @@ function sysModel(){
   var dot=function(up){return LIVE?(up?'ok':'bad'):null};
   var tagOf=function(place,what){return (place?place+' · ':'')+what};
   CONVS.forEach(function(cv){(cv.returns||[]).forEach(function(p){inUsed[p]=1});(cv.feeds||[]).forEach(function(p){outUsed[p]=1})});
+  ENCS.forEach(function(e){if(e.feed!=null)outUsed[e.feed]=1});
   DECKS.forEach(function(k){(k.returns||[]).forEach(function(p){inUsed[p]=1});if(k.feed!=null)outUsed[k.feed]=1});
   MONS.forEach(function(m){(m.feeds||[]).forEach(function(p){outUsed[p]=1})});
   LINKS.forEach(function(l){outUsed[l.rtrOut]=1});
@@ -1678,7 +1724,7 @@ function sysModel(){
   DECKS.forEach(function(k){var r=k.returns||[],s=deckState(k);
     L.push({key:'sys:'+k.id,kind:'dev',tag:tagOf(k.place,'Recorder'),title:deckName(k),dot:dot(k.up!==false),warn:s.cls==='warn'||s.cls==='bad',lines:[deckLine(k)],
       feed:k.feed!=null?'Out '+(k.feed+1):'',ret:r.length?'In '+ranges(r):'',
-      detail:[['Records from router output',k.feed!=null?portNames(RT.outL,[k.feed]):'Not set'],['Plays back on router inputs',portNames(RT.inL,r)||'Not set'],['Now',deckLine(k)]]})});
+      detail:[['Records from router output',k.feed!=null?portNames(RT.outL,[k.feed]):'Not set'],['Plays back on router inputs',portNames(RT.inL,r)||'Not set'],['Now',deckLine(k)]].concat(k.card?[['Card',k.card==='mounted'?'Ready':k.card==='empty'?'None':k.card==='error'?'Error':'Mounting']]:[],k.refLocked!=null?[['Reference',k.refLocked?'Locked':'Not locked']]:[])})});
   PANELS.forEach(function(p){var pb=panelSide(p,'in');if(pb)L.push(pb)});
   var groups=role==='volunteer'?volGroups():GROUPS,rooms=role==='volunteer'?volRooms():ROOMS;
   groups.forEach(function(g){var nd=g.dests.filter(drifted).length;g.dests.forEach(function(d){outUsed[d]=1});
@@ -1692,8 +1738,11 @@ function sysModel(){
       feed:lk?'Out '+(lk.rtrOut+1):'',
       detail:[['Building feed',lk?'Router output '+portNames(RT.outL,[lk.rtrOut])+(lk.input!==null&&r.inL[lk.input]!==undefined?', arriving on input '+lk.input+' · '+r.inL[lk.input]:', input not known'):'Not set. Set it on the Devices page.']].concat(fed,outs.map(function(t){var p=t.split(': ');return [p[0],'showing '+p.slice(1).join(': ')]}))})});
   MONS.forEach(function(m){var f=m.feeds||[];
-    R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:(f.length?firstFew(f.map(function(o,k){return 'SDI '+(k+1)+': '+describe(o).title}),4):[]).concat(m.input?['Switched to '+m.input]:f.length?[]:['Input not reported']),feed:f.length?'Out '+ranges(f):'',
-      detail:[['Fed by router outputs',portNames(RT.outL,uniq(f))||'Not set']].concat(f.map(function(o,k){return ['SDI '+(k+1),'Router out '+(o+1)+', showing '+describe(o).title]}),m.input?[['Switched to',m.input]]:[])})});
+    R.push({key:'sys:'+m.id,kind:'end',tag:tagOf(m.place,'Monitor'),title:monName(m),dot:dot(m.up!==false),lines:(m.up===false&&m.refusing?['Refusing the connection']:[]).concat(f.length?firstFew(f.map(function(o,k){return 'SDI '+(k+1)+': '+describe(o).title}),4):[]).concat(monScopes(m).length?monScopes(m):m.input?['Switched to '+m.input]:f.length?[]:['Input not reported']),feed:f.length?'Out '+ranges(f):'',
+      detail:[['Fed by router outputs',portNames(RT.outL,uniq(f))||'Not set']].concat(f.map(function(o,k){return ['SDI '+(k+1),'Router out '+(o+1)+', showing '+describe(o).title]}),m.input?[['Switched to',m.input]]:[],(m.scopes||[]).map(function(s,i){return scopeWord(s)?['Screen '+(i?'B':'A')+' shows',scopeWord(s)]:null}).filter(Boolean))})});
+  ENCS.forEach(function(e){var s=encState(e);
+    R.push({key:'sys:'+e.id,kind:'end',tag:tagOf(e.place,'Streaming encoder'),title:encName(e),dot:dot(e.up!==false),warn:s.cls==='warn',lines:(e.feed!=null?['Sends '+describe(e.feed).title]:[]).concat([s.text]),feed:e.feed!=null?'Out '+(e.feed+1):'',
+      detail:[['Fed by router output',e.feed!=null?portNames(RT.outL,[e.feed]):'Not set'],['Stream',s.text]].concat(e.format?[['Format',e.format]]:[])})});
   PANELS.forEach(function(p){var pb=panelSide(p,'out');if(pb)R.push(pb)});
   NDIS.forEach(function(n){var nf=n.kind==='encoder'&&ndiFeed(n);if(nf)outUsed[nf.o]=1});
   var other=[];RT.outL.forEach(function(l,o){if(!outUsed[o]&&!plainOut(l))other.push(o)});
@@ -1816,7 +1865,7 @@ function renderMap(){
   var dt='<div id="map-detail" style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--line)">';
   var ss=m.screens.filter(function(s){return s.key===mapSel})[0],clr='<button type="button" class="btn" data-act="mapclear">'+(chain?'Back to the whole map':'Clear selection')+'</button>';
   if(ss&&ss.d!==undefined){var ds=describe(ss.d,flowMode==='plumbing'),g=groupOf(ss.d);
-    var en=outEndName(ss.d);dt+='<h2>'+esc(en||outName(ss.d))+(en?' is fed by ':' is showing ')+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field" style="margin-top:8px">'+(ss.drift?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+(ss.lock?'<span class="chip">Locked</span>':'')+deckChip(ss.d)+monChip(ss.d)+(g?'<button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>':'')+clr+mapCabButtons(ss.d)+'</div>'+pathNotes(ss.d)}
+    var en=outEndName(ss.d);dt+='<h2>'+esc(en||outName(ss.d))+(en?' is fed by ':' is showing ')+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field" style="margin-top:8px">'+(ss.drift?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+lockChip(ss.d)+takeChip(ss.d)+deckChip(ss.d)+encChip(ss.d)+monChip(ss.d)+(g?'<button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>':'')+clr+mapCabButtons(ss.d)+'</div>'+pathNotes(ss.d)}
   else if(ss&&chain){var c0=chain[0],cN=chain[chain.length-1];dt+='<h2>'+esc(m.room.place)+' '+esc(cN.title)+' is showing '+esc(c0.kind==='end'?c0.title:c0.title+' ('+(c0.lines[0]||'')+')')+'</h2><div class="field" style="margin-top:8px">'+liveChips(m.room)+clr+'</div><p class="note" style="margin-top:10px">If the picture looks wrong, start at the source and follow the arrows. The first point that looks wrong is where the problem is.</p>'}
   else if(ss){dt+='<h2>'+esc(ss.label)+' is fed by '+esc(m.nodes[ss.k.src].label)+'</h2><div class="field" style="margin-top:8px">'+(ss.drift?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+clr+'</div>'}
   else if(mapSel){var n=m.nodes[mapSel];
@@ -1847,6 +1896,7 @@ function roomContents(room){
   ROOMS.forEach(function(r){put(r.where||r.place,{key:'dev-'+r.id,kind:'device',label:r.place+' switcher',sub:'Room switcher',up:r.up!==false,room:r.id})});
   DECKS.forEach(function(k){put(k.place,{key:'dev-'+k.id,kind:'device',label:deckName(k),sub:'Recorder',up:k.up!==false})});
   CONVS.forEach(function(c){put(c.place,{key:'dev-'+c.id,kind:'device',label:convName(c),sub:'Converter',up:c.up!==false})});
+  ENCS.forEach(function(e){put(e.place,{key:'dev-'+e.id,kind:'device',label:encName(e),sub:'Streaming encoder',up:e.up!==false})});
   MONS.forEach(function(m){put(m.place,{key:'dev-'+m.id,kind:'device',label:monName(m),sub:'Monitor',up:m.up!==false})});
   NDIS.forEach(function(n){put(n.place,{key:'dev-'+n.id,kind:'device',label:ndiName(n),sub:ndiKind(n),up:n.up!==false})});
   PANELS.forEach(function(p){put(p.place,{key:'panel-'+p.id,kind:'panel',label:p.name,sub:'Patch panel, '+p.jacks.length+(p.jacks.length===1?' jack':' jacks')})});
@@ -1900,7 +1950,7 @@ function renderFloor(){
   h+='</section><section class="card panel">';
   var it=items.filter(function(i){return i.key===floorSel})[0],rm=arrange?'<button type="button" class="btn" data-act="unpin">Remove from plan</button>':'';
   if(it&&it.kind==='screen'){var ds=describe(it.d),g=groupOf(it.d);
-    h+='<h2>'+esc(it.label)+' is showing '+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field">'+(drifted(it.d)?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+(RT.lock[it.d]?'<span class="chip">Locked</span>':'')+'<button type="button" class="btn" data-act="trace" data-d="'+it.d+'">Signal path</button><button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>'+rm+'</div>'}
+    h+='<h2>'+esc(it.label)+' is showing '+esc(ds.title)+(ds.me?', '+esc(ds.sub.charAt(0).toLowerCase()+ds.sub.slice(1)):'')+'</h2><div class="field">'+(drifted(it.d)?'<span class="chip warn">Differs from '+esc(refName())+'</span>':'')+lockChip(it.d)+takeChip(it.d)+'<button type="button" class="btn" data-act="trace" data-d="'+it.d+'">Signal path</button><button type="button" class="btn" data-act="openroom" data-g="'+g.id+'">Open '+esc(g.name)+'</button>'+rm+'</div>'}
   else if(it&&it.kind==='room')h+=roomPanelHtml(it,rm);
   else if(it){h+='<h2>'+esc(it.label)+'</h2><div class="field"><span class="chip '+(it.up?'ok':'warn')+'">'+(it.up?'Connected':'Not answering')+'</span>'+(it.room?'<button type="button" class="btn" data-act="openroom" data-g="'+it.room+'">Open '+esc(PLACES[it.room])+'</button>':'<button type="button" class="btn" data-nav="devices">Devices</button>')+rm+'</div>'}
   else h+='<p class="empty">Select a pin to see what that screen is showing.</p>';
@@ -1962,14 +2012,14 @@ function patchRows(){
     list.push({o:o,l:l,s:s,fed:fed})});
   list=sortRows(list,SORTS.patch,function(x,k){return k==='out'?x.o:k==='dest'?clean(x.l):k==='showing'?x.s.title:k==='fed'?x.fed:RT.lock[x.o]?'Locked':''});
   return list.map(function(x){var o=x.o,s=x.s;
-    return '<tr class="click" data-row="'+o+'" tabindex="0"><td class="num">'+(o+1)+'</td><td>'+esc(clean(x.l))+'</td><td>'+esc(s.title)+(s.me?' <span class="chip sw">'+esc(s.sub)+'</span>':'')+'</td><td class="raw" style="font-size:12px">'+esc(x.fed)+'</td><td>'+(RT.lock[o]?'<span class="chip">Locked</span>':'')+'</td>'+(cabCol?'<td style="white-space:nowrap">'+mapCabEnds(o).map(function(e){return '<button type="button" class="linkbtn" data-act="map-cab" data-dir="'+e.dir+'" data-n="'+e.n+'" title="Fill in the cabling for router '+(e.dir==='in'?'input ':'output ')+(e.n+1)+'. Saving or cancelling comes back here.">'+(e.dir==='in'?'In ':'Out ')+(e.n+1)+'</button>'}).join(' ')+'</td>':'')+'</tr>'}).join('')||'<tr><td colspan="'+(cabCol?6:5)+'">No output matches that.</td></tr>'}
+    return '<tr class="click" data-row="'+o+'" tabindex="0"><td class="num">'+(o+1)+'</td><td>'+esc(clean(x.l))+'</td><td>'+esc(s.title)+(s.me?' <span class="chip sw">'+esc(s.sub)+'</span>':'')+'</td><td class="raw" style="font-size:12px">'+esc(x.fed)+'</td><td>'+lockChip(o)+'</td>'+(cabCol?'<td style="white-space:nowrap">'+mapCabEnds(o).map(function(e){return '<button type="button" class="linkbtn" data-act="map-cab" data-dir="'+e.dir+'" data-n="'+e.n+'" title="Fill in the cabling for router '+(e.dir==='in'?'input ':'output ')+(e.n+1)+'. Saving or cancelling comes back here.">'+(e.dir==='in'?'In ':'Out ')+(e.n+1)+'</button>'}).join(' ')+'</td>':'')+'</tr>'}).join('')||'<tr><td colspan="'+(cabCol?6:5)+'">No output matches that.</td></tr>'}
 function renderPatch(){
   var f=findings(),h='<section class="card panel"><h2>Worth a look</h2><ul class="finds">'+(f.length?f.map(function(x){return '<li>'+esc(x.t)+(x.o!==undefined?' <button type="button" class="linkbtn" data-act="trace" data-d="'+x.o+'">Signal path</button>':'')+(x.nav?' <button type="button" class="linkbtn" data-nav="'+x.nav+'">'+(x.nav==='panels'?'Open Patch panels':'Open Ports')+'</button>':'')+'</li>'}).join(''):'<li>Nothing stands out in the current patch.</li>')+'</ul></section>';
   h+='<div class="field"><input type="search" id="patch-search" placeholder="Green" aria-label="Filter the patch list" value="'+esc(pq)+'"><label class="check"><input type="checkbox" id="patch-named"'+(named?' checked':'')+'>Named outputs only</label></div>';
   h+='<section class="card"><div class="scroll"><table><thead><tr>'+sortTh('patch','out','Out')+sortTh('patch','dest','Destination')+sortTh('patch','showing','Showing')+sortTh('patch','fed','Fed by')+sortTh('patch','lock','Lock')+(patchCabCol()?'<th>Fill in cabling</th>':'')+'</tr></thead><tbody id="patch">'+patchRows()+'</tbody></table></div></section>';
   $('main').innerHTML=h}
 var ADDR={},devForm={subnet:'',ip:'',place:'',role:'room',places:{},roles:{}},devScan=null,devBusy=false,devErr='';
-var ROLE_OPTS=[['room','Room switcher or extra device'],['deck','Recorder (HyperDeck)'],['conv','Converter (Teranex)'],['mon','Monitor (SmartView)'],['ndi','NDI converter (Magewell)'],['router','Main router (replaces the current one)'],['switcher','Main switcher (replaces the current one)']];
+var ROLE_OPTS=[['room','Room switcher or extra device'],['deck','Recorder (HyperDeck)'],['conv','Converter (Teranex)'],['mon','Monitor (SmartView)'],['enc','Streaming encoder (Blackmagic)'],['ndi','NDI converter (Magewell)'],['router','Main router (replaces the current one)'],['switcher','Main switcher (replaces the current one)']];
 function roleSelect(attr,val){return '<select '+attr+'>'+ROLE_OPTS.map(function(o){return '<option value="'+o[0]+'"'+(o[0]===val?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'}
 var roomFeedDraft={},mwDraft={user:''},mwErr='';
 function mwCard(){
@@ -2034,7 +2084,7 @@ var devOpen=null;
 function ipNum(ip){var p=String(ip||'').split('.');return p.length===4?((+p[0]*256+ +p[1])*256+ +p[2])*256+ +p[3]:''}
 function devRows(){
   var c=conn||{},rows=[],tied=TIE_IN||TIE_OUT;
-  rows.push({id:'rtr',role:'Main router',name:RT.name||'',place:PLACES.rtr,model:RT.model,size:RT.inL.length+' in, '+RT.outL.length+' out',ip:ADDR.rtr,up:LIVE?!!c.rtr:null,core:true,
+  rows.push({id:'rtr',role:'Main router',name:RT.name||'',place:PLACES.rtr,model:RT.model,size:RT.inL.length+' in, '+RT.outL.length+' out'+(function(){var n=(RT.take||[]).filter(Boolean).length;return n?' · '+(n===RT.outL.length?'every output waits for Take':n+' of '+RT.outL.length+' outputs wait for Take'):''})(),ip:ADDR.rtr,up:LIVE?!!c.rtr:null,core:true,absent:absentWord(RT),
     conn:tied?'Out 1–'+TIE_IN+' to the switcher, in 1–'+TIE_OUT+' back':'Not tied to the switcher'});
   rows.push({id:'sw',role:'Main switcher',name:SW.name||'',place:PLACES.sw,model:SW.model,size:SW.inL.length+' in, '+SW.outL.length+' out',ip:ADDR.sw,up:LIVE?!!(c.sw&&c.mix):null,core:true,
     conn:tied?'In 1–'+TIE_IN+' from the router, out 1–'+TIE_OUT+' back':'Not tied to the router'});
@@ -2048,12 +2098,14 @@ function devRows(){
     rows.push({id:cv.id,role:'Converter',name:cv.name||'',place:cv.place,model:cv.model||'Teranex',size:convWork(cv),ip:cv.ip,up:LIVE?cv.up!==false:null,conv:cv,unset:!fd.length,
       conn:(fd.length?'Router out '+ranges(fd):'Feed not set')+(rt.length?', back on in '+ranges(rt):'')})});
   MONS.forEach(function(m){var mf=m.feeds||[];
-    rows.push({id:m.id,role:'Monitor',name:m.name||'',place:m.place,model:m.model||'SmartView',size:(m.input?'on '+m.input:'input not reported')+(m.brightness!=null?', brightness '+m.brightness:'')+(m.border?', '+m.border.toLowerCase()+' border':''),ip:m.ip,up:LIVE?m.up!==false:null,mon:m,unset:!mf.length,
+    rows.push({id:m.id,role:'Monitor',name:m.name||'',place:m.place,model:m.model||'SmartView',size:(monScopes(m).length?monScopes(m).join('; '):m.input?'on '+m.input:'input not reported')+(m.brightness!=null?', brightness '+m.brightness:'')+(m.border?', '+m.border.toLowerCase()+' border':''),ip:m.ip,up:LIVE?m.up!==false:null,mon:m,unset:!mf.length,
       conn:mf.length?'Router out '+ranges(uniq(mf))+(mf.length>1&&uniq(mf).length===1?', on '+(mf.length===2?'both':'all '+mf.length)+' inputs':''):'Feed not set'})});
+  ENCS.forEach(function(e){rows.push({id:e.id,role:'Streaming encoder',name:e.name||'',place:e.place,model:e.model||'Streaming Encoder',size:e.format||'format not reported',ip:e.ip,up:LIVE?e.up!==false:null,enc:e,unset:e.feed==null,
+    conn:e.feed!=null?'Router out '+(e.feed+1):'Feed not set'})});
   NDIS.forEach(function(n){rows.push({id:n.id,role:ndiKind(n),name:n.name||n.unit||(n.kind==='encoder'?n.ndiName:'')||'',place:n.place,model:n.model||'Magewell Pro Convert',size:n.signal?'picture '+ndiPicture(n):'picture not reported',ip:n.ip,up:LIVE?n.up!==false:null,ndi:n,conn:n.signIn==='ok'?ndiLines(n)[0]:n.signIn==='failed'?'Sign-in refused':'Status only, not traced'})});
   rows.forEach(function(r){
-    r.state=r.up===null?{cls:'',text:'Snapshot'}:!r.up?{cls:'warn',text:'Not answering'}:r.deck?{cls:deckState(r.deck).cls,text:deckLine(r.deck)}:r.conv?{cls:convState(r.conv).cls,text:convState(r.conv).text}:r.ndi?{cls:'ok',text:r.ndi.signal?'Picture '+ndiPicture(r.ndi):'Answering'}:{cls:'ok',text:'Connected'};
-    r.sug=r.core||r.ndi?null:suggest(r)});
+    r.state=r.up===null?{cls:'',text:'Snapshot'}:!r.up?{cls:'warn',text:(r.mon&&r.mon.refusing)||(r.deck&&r.deck.refusing)?'Refusing the connection':'Not answering',tip:r.mon&&r.mon.refusing?MON_REFUSING:r.deck&&r.deck.refusing?DECK_REFUSING:''}:r.absent?{cls:'warn',text:r.absent}:r.deck?{cls:deckState(r.deck).cls,text:deckLine(r.deck)}:r.conv?{cls:convState(r.conv).cls,text:convState(r.conv).text}:r.enc?{cls:encState(r.enc).cls,text:encState(r.enc).text}:r.ndi?{cls:'ok',text:r.ndi.signal?'Picture '+ndiPicture(r.ndi):'Answering'}:{cls:'ok',text:'Connected'};
+    r.sug=r.core||r.ndi||r.enc?null:suggest(r)});
   return rows}
 function devEditHtml(r){
   var h='',line=function(k,body){return '<div class="field devline"><span class="devk">'+k+'</span>'+body+'</div>'};
@@ -2075,11 +2127,13 @@ function devEditHtml(r){
   if(r.conv){var cv=r.conv,cf=cv.feeds||[],cr=cv.returns||[];
     h+=line('Fed by router outputs',tags(cf,RT.outL,'data-act="conv-link" data-op="rm" data-list="feeds" data-id="'+cv.id+'"','router output')+pick('conv-feeds-'+cv.id,RT.outL,cf,'Router output that feeds '+convName(cv))+'<button type="button" class="btn" data-act="conv-link" data-op="add" data-list="feeds" data-id="'+cv.id+'">Add</button><span class="note">SDI 1 first.</span>');
     h+=line('Comes back on router inputs',tags(cr,RT.inL,'data-act="conv-link" data-op="rm" data-list="returns" data-id="'+cv.id+'"','router input')+pick('conv-returns-'+cv.id,RT.inL,cr,'Router input that '+convName(cv)+' returns on')+'<button type="button" class="btn" data-act="conv-link" data-op="add" data-list="returns" data-id="'+cv.id+'">Add</button>')}
+  if(r.enc)h+=line('<label for="enc-feed-'+esc(r.id)+'">Fed by router output</label>','<select id="enc-feed-'+esc(r.id)+'" data-enc-feed="'+esc(r.id)+'"><option value="">Not set</option>'+RT.outL.map(function(l,o){return '<option value="'+o+'"'+(r.enc.feed===o?' selected':'')+'>Router out '+(o+1)+' · '+esc(clean(l))+'</option>'}).join('')+'</select><span class="note">Only whether the stream is up is read. The stream key and the sign-in for the streaming service are never asked for.</span>');
+  if(r.deck&&LIVE)h+=line('Restart','<button type="button" class="btn" data-act="deck-restart" data-id="'+esc(r.id)+'"'+(r.deck.up===false?' disabled':'')+'>Restart this recorder</button><span class="note">'+(r.deck.up===false?'It is not answering, so it cannot be restarted from here.':r.deck.status==='record'?'It is recording now. Restarting stops the recording, and you will be asked to confirm that.':'Use this when the recorder has stopped responding properly. You will be asked to confirm.')+'</span>');
   if(r.deck){var k=r.deck,rets=k.returns||[];
     h+=line('<label for="deck-feed-'+k.id+'">Records from</label>','<select id="deck-feed-'+k.id+'" data-deck-feed="'+k.id+'"><option value="">Not set</option>'+RT.outL.map(function(l,o){return '<option value="'+o+'"'+(k.feed===o?' selected':'')+'>Router out '+(o+1)+' · '+esc(clean(l))+'</option>'}).join('')+'</select>');
     h+=line('Plays back on router inputs',tags(rets,RT.inL,'data-act="deck-ret-rm" data-id="'+k.id+'"','router input')+pick('deck-ret-'+k.id,RT.inL,rets,'Router input to add for '+deckName(k))+'<button type="button" class="btn" data-act="deck-ret-add" data-id="'+k.id+'">Add</button>')}
   if(r.sug)h+=line('From the router\'s labels',r.sug.match?'<span class="chip ok">Matches</span><span class="note">The names on the router\'s ports agree with what is set here.</span>':'<span>'+esc(r.sug.text.charAt(0).toUpperCase()+r.sug.text.slice(1))+'.</span><button type="button" class="btn primary" data-act="dev-suggest" data-id="'+esc(r.id)+'">'+(r.sug.fresh?'Use this':'Replace with this')+'</button>');
-  else if(!r.core&&!r.ndi)h+=line('From the router\'s labels','<span class="note">No router port is named after this device, so its cabling has to be chosen above.</span>');
+  else if(!r.core&&!r.ndi&&!r.enc)h+=line('From the router\'s labels','<span class="note">No router port is named after this device, so its cabling has to be chosen above.</span>');
   if(r.ndi)h+=line('Connections',r.ndi.signIn==='ok'?'<span>'+ndiLines(r.ndi).map(esc).join('<br>')+'</span>'+(r.ndi.fw?'<span class="note">'+esc(r.ndi.model)+', firmware '+esc(r.ndi.fw)+'</span>':''):'<span class="note">NDI travels over the network, not through the router. '+esc(ndiLines(r.ndi)[0])+'.</span>');
   if(!r.core)h+=line('','<button type="button" class="btn" data-act="dev-rm" data-id="'+esc(r.id)+'">Remove from the app</button>');
   return h}
@@ -2094,7 +2148,7 @@ function renderDevices(){
   h+='<section class="card"><div class="scroll"><table><thead><tr>'+sortTh('dev','name','Device')+sortTh('dev','type','Type')+sortTh('dev','place','Where')+sortTh('dev','ip','Address')+sortTh('dev','state','State')+sortTh('dev','conn','Connections')+'<th></th></tr></thead><tbody>';
   shown.forEach(function(r){var open=LIVE&&devOpen===r.id;
     h+='<tr'+(open?' class="devsel"':'')+'><td><b style="font-weight:600">'+esc(r.name||r.model||'Unknown model')+'</b><div class="raw" style="font-family:var(--sans);font-size:12px">'+esc((r.name&&r.model?r.model+' · ':'')+r.size)+'</div></td><td>'+esc(r.role)+'</td><td>'+esc(r.place||'Not recorded')+'</td><td class="raw" style="font-size:12px">'+esc(r.ip||'')+'</td>';
-    h+='<td><span class="chip '+r.state.cls+'" style="white-space:normal">'+esc(r.state.text)+'</span>'+(r.roomObj&&r.up?' '+liveChips(r.roomObj):'')+'</td>';
+    h+='<td><span class="chip '+r.state.cls+'" style="white-space:normal">'+esc(r.state.text)+'</span>'+(r.state.tip?'<div class="note" style="margin-top:4px;max-width:260px">'+esc(r.state.tip)+'</div>':'')+(r.roomObj&&r.up?' '+liveChips(r.roomObj):'')+'</td>';
     h+='<td>'+esc(r.conn)+(r.sug&&r.sug.posts.length?' <span class="chip brand">'+(r.sug.fresh?'Suggestion':'Labels differ')+'</span>':r.unset&&!r.sug?' <span class="chip warn">To set</span>':'')+'</td>';
     h+='<td style="text-align:right">'+(LIVE?'<button type="button" class="btn" data-act="dev-edit" data-id="'+esc(r.id)+'" aria-expanded="'+(open?'true':'false')+'">'+(open?'Close':'Edit')+'</button>':'')+'</td></tr>';
     if(open)h+='<tr class="devedit"><td colspan="7">'+devEditHtml(r)+'</td></tr>'});
@@ -2110,9 +2164,9 @@ function renderDevices(){
     if(!devScan.found.length)h+='<p class="empty" style="margin-top:12px">Nothing this app knows answered on '+esc(devScan.searched.join(', '))+'.</p>';
     else{h+='<div class="rows" style="margin:12px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">';
       devScan.found.forEach(function(d){
-        h+='<div class="row" style="cursor:default;padding-left:0;padding-right:0"><div class="nm"><b>'+esc(d.model||'Unknown model')+'</b><small>'+esc(d.ip)+(d.name?' · '+esc(d.name):'')+(d.kind==='deck'?' · recorder':d.kind==='conv'?' · converter':d.kind==='mon'?' · monitor':d.kind==='ndi'?' · NDI converter':' · '+d.inputs+' in, '+d.outputs+' out')+'</small></div>';
+        h+='<div class="row" style="cursor:default;padding-left:0;padding-right:0"><div class="nm"><b>'+esc(d.model||'Unknown model')+'</b><small>'+esc(d.ip)+(d.name?' · '+esc(d.name):'')+(d.kind==='deck'?' · recorder':d.kind==='conv'?' · converter':d.kind==='mon'?' · monitor':d.kind==='ndi'?' · NDI converter':d.kind==='enc'?' · streaming encoder':' · '+d.inputs+' in, '+d.outputs+' out')+'</small></div>';
         if(d.known)h+='<div class="tags"><span class="chip ok">Already added</span></div>';
-        else h+='<div class="tags"><input type="text" id="dev-p-'+esc(d.ip)+'" data-devf="p:'+esc(d.ip)+'" value="'+esc(devForm.places[d.ip]||'')+'" placeholder="Where it is" aria-label="Where '+esc(d.model||'this device')+' is" style="max-width:150px">'+(d.kind==='deck'?'<span class="chip">Recorder</span>':d.kind==='conv'?'<span class="chip">Converter</span>':d.kind==='mon'?'<span class="chip">Monitor</span>':d.kind==='ndi'?'<span class="chip">NDI converter</span>':roleSelect('id="dev-r-'+esc(d.ip)+'" data-devf="r:'+esc(d.ip)+'" aria-label="How to use '+esc(d.model||'this device')+'"',devForm.roles[d.ip]||'room'))+'<button type="button" class="btn" data-act="dev-add" data-ip="'+esc(d.ip)+'">Add</button></div>';
+        else h+='<div class="tags"><input type="text" id="dev-p-'+esc(d.ip)+'" data-devf="p:'+esc(d.ip)+'" value="'+esc(devForm.places[d.ip]||'')+'" placeholder="Where it is" aria-label="Where '+esc(d.model||'this device')+' is" style="max-width:150px">'+(d.kind==='deck'?'<span class="chip">Recorder</span>':d.kind==='conv'?'<span class="chip">Converter</span>':d.kind==='mon'?'<span class="chip">Monitor</span>':d.kind==='ndi'?'<span class="chip">NDI converter</span>':d.kind==='enc'?'<span class="chip">Streaming encoder</span>':roleSelect('id="dev-r-'+esc(d.ip)+'" data-devf="r:'+esc(d.ip)+'" aria-label="How to use '+esc(d.model||'this device')+'"',devForm.roles[d.ip]||'room'))+'<button type="button" class="btn" data-act="dev-add" data-ip="'+esc(d.ip)+'">Add</button></div>';
         h+='</div>'});
       h+='</div>'}
     if(devScan.other)h+='<p class="note" style="margin:10px 0">'+devScan.other+(devScan.other===1?' other address':' other addresses')+' answered but reported no router or switcher, so '+(devScan.other===1?'it is':'they are')+' not listed.</p>'}
@@ -2157,7 +2211,7 @@ function liveRender(){clearTimeout(holdTimer);if(inUse()){renderShell();holdTime
 var PLACE_SEL='[data-dev-place],[data-pm="place"],[data-pn="place"],[data-pt="room"],[data-cb="room"],[data-devf="place"],[data-devf^="p:"]';
 function placeList(){var seen={},out=[],add=function(v){v=String(v||'').trim();if(v&&!seen[v]){seen[v]=1;out.push(v)}};
   ['rtr','sw'].forEach(function(k){add(PLACES[k])});ROOMS.forEach(function(r){add(r.where||r.place)});
-  DECKS.concat(CONVS,MONS,NDIS).forEach(function(x){add(x.place)});PANELS.forEach(function(p){add(p.place)});
+  DECKS.concat(CONVS,MONS,NDIS,ENCS).forEach(function(x){add(x.place)});PANELS.forEach(function(p){add(p.place)});
   var regs=[PORTS.rtr,PORTS.sw];Object.keys(PORTS.rooms||{}).forEach(function(k){regs.push(PORTS.rooms[k])});
   regs.forEach(function(d){['in','out'].forEach(function(dir){var m=(d&&d[dir])||{};Object.keys(m).forEach(function(k){add(m[k].room)})})});
   return out.sort(natCmp)}
@@ -2344,7 +2398,13 @@ document.addEventListener('click',function(e){
       fetch('scan?subnet='+encodeURIComponent(sn)).then(function(r){if(r.ok)return r.json();return r.text().then(function(t){throw new Error(t)})}).then(function(j){devScan=j;devBusy=false;render()}).catch(function(e2){devBusy=false;devErr=e2&&e2.message?e2.message:'The search did not finish. Try again.';render()})}
     else if(a==='dev-add'){var dip=b.dataset.ip,dpl=(devForm.places[dip]||'').trim(),dfd=devScan&&devScan.found.filter(function(x){return x.ip===dip})[0],drl=dfd&&dfd.kind?dfd.kind:(devForm.roles[dip]||'room');if(drl!=='router'&&drl!=='switcher'&&!dpl){devErr='Enter where the device at '+dip+' is before adding it.';render();return}devAdd(dip,dpl,drl)}
     else if(a==='dev-add-manual'){var mip=devForm.ip.trim(),mpl=devForm.place.trim();if(!mip){devErr='Enter the device address.';render();return}if(devForm.role!=='router'&&devForm.role!=='switcher'&&!mpl){devErr='Enter where the device is.';render();return}devAdd(mip,mpl,devForm.role)}
-    else if(a==='dev-rm'){var rid=b.dataset.id,rr=ROOMS.filter(function(x){return x.id===rid})[0];pending={raw:true,yes:'Remove device',text:'Remove '+(rr?'the '+rr.place+' switcher':rid.indexOf('conv-')===0?'this converter':rid.indexOf('mon-')===0?'this monitor':rid.indexOf('ndi-')===0?'this NDI converter':'this recorder')+' from the app? The device itself is not touched.',fn:function(){devPost({action:'remove',id:rid},'Device removed.')}};renderBar()}
+    else if(a==='deck-restart'){var kid=b.dataset.id,find=function(){return DECKS.filter(function(x){return x.id===kid})[0]},k0=find();if(!k0)return;
+      var ask=function(k){var q=deckRestartAsk(k);pending={raw:true,yes:q.yes,text:q.text,fn:function(){var now=find();if(!now)return;
+        /* It started recording while the plain question was showing: ask again in the words for a recording */
+        if(now.status==='record'&&!q.rec){ask(now);return}
+        devPost({action:'deck-reboot',id:kid,recording:now.status==='record'},'Restart sent to '+deckName(now)+'. It will be back in about a minute.')}};renderBar()};
+      ask(k0)}
+    else if(a==='dev-rm'){var rid=b.dataset.id,rr=ROOMS.filter(function(x){return x.id===rid})[0];pending={raw:true,yes:'Remove device',text:'Remove '+(rr?'the '+rr.place+' switcher':rid.indexOf('conv-')===0?'this converter':rid.indexOf('mon-')===0?'this monitor':rid.indexOf('enc-')===0?'this streaming encoder':rid.indexOf('ndi-')===0?'this NDI converter':'this recorder')+' from the app? The device itself is not touched.',fn:function(){devPost({action:'remove',id:rid},'Device removed.')}};renderBar()}
     else if(a==='sp-new'){var nn=$('sp-new').value.trim();
       if(!nn){spErr='Enter a name for the new space.';render();return}
       if(GROUPS.some(function(x){return x.name.toLowerCase()===nn.toLowerCase()})){spErr='A space is already called "'+nn+'". Try another name.';render();return}
@@ -2434,6 +2494,7 @@ document.addEventListener('change',function(e){var t=e.target;
   else if(t.dataset.pt){if(portDraft)portDraft[t.dataset.pt]=t.value}
   else if(t.dataset.rf){(roomFeedDraft[t.dataset.rfid]=roomFeedDraft[t.dataset.rfid]||{input:'',from:''})[t.dataset.rf]=t.value}
   else if(t.dataset.roomLink){var rlo=$('rl-out-'+t.dataset.roomLink),rli=$('rl-in-'+t.dataset.roomLink);devPost({action:'room-link',id:t.dataset.roomLink,rtrOut:rlo.value===''?null:+rlo.value,input:rli.value===''?null:+rli.value},'Saved for everyone.')}
+  else if(t.dataset.encFeed){devPost({action:'enc-feed',id:t.dataset.encFeed,port:t.value===''?null:+t.value},'Saved for everyone.')}
   else if(t.dataset.deckFeed){devPost({action:'deck-feed',id:t.dataset.deckFeed,port:t.value===''?null:+t.value},'Saved for everyone.')}
   else if(t.dataset.ndiFeed){devPost({action:'ndi-feed',id:t.dataset.ndiFeed,feed:t.value===''?null:+t.value},'Saved for everyone.')}
   else if(t.dataset.mw){mwDraft[t.dataset.mw]=t.value}
@@ -2493,6 +2554,6 @@ function fromHash(){var h=(location.hash||'').replace('#','');if(h.indexOf('room
 window.addEventListener('hashchange',fromHash);
 fromHash();
 /* For the tests in test/: hands the page's own functions to a caller that asked for them. Nothing in a browser sets VENUE_TEST. */
-if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,plateFreeze:plateFreeze,plateDevName:plateDevName,withSignal:withSignal,renameList:renameList,offPlate:offPlate,clean:clean,cabFlowHtml:cabFlowHtml,cabRowFlowHtml:cabRowFlowHtml,cabMarkEmpty:cabMarkEmpty,cabDevChoices:cabDevChoices,cabDevBody:cabDevBody,cabNames:cabNames,cabDevSelectHtml:cabDevSelectHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,mapCabEnds:mapCabEnds,patchRows:patchRows,mapCabButtons:mapCabButtons,outEndName:outEndName,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
+if(window.VENUE_TEST)window.VENUE_TEST({roomContents:roomContents,roomState:roomState,roomKey:roomKey,floorItems:floorItems,roomPanelHtml:roomPanelHtml,roomList:roomList,roomSuggest:roomSuggest,placeSplit:placeSplit,placeJoin:placeJoin,placeCut:placeCut,roomLocs:roomLocs,placesAdrift:placesAdrift,roomsCardHtml:roomsCardHtml,cabRuns:cabRuns,cabApply:cabApply,cabDraftFor:cabDraftFor,cabHtml:cabHtml,plateFreeze:plateFreeze,plateDevName:plateDevName,withSignal:withSignal,renameList:renameList,offPlate:offPlate,clean:clean,cabFlowHtml:cabFlowHtml,cabRowFlowHtml:cabRowFlowHtml,cabMarkEmpty:cabMarkEmpty,cabDevChoices:cabDevChoices,cabDevBody:cabDevBody,cabNames:cabNames,cabDevSelectHtml:cabDevSelectHtml,guide:guide,guideHtml:guideHtml,guideSet:guideSet,updateNotice:updateNotice,updateNoticeHtml:updateNoticeHtml,updatedNoticeHtml:updatedNoticeHtml,notesHtml:notesHtml,noteCard:noteCard,flowHtml:flowHtml,cabPanelText:cabPanelText,panelsNow:function(){return PANELS},portsNow:function(){return PORTS},updateText:updateText,placeList:placeList,placeMatch:placeMatch,plateNoIn:plateNoIn,outName:outName,ndiOut:ndiOut,ndiShownOn:ndiShownOn,ndiDisplays:ndiDisplays,ndiDisplaysHtml:ndiDisplaysHtml,ndiUnder:ndiUnder,ndiFeed:ndiFeed,ndiFrom:ndiFrom,ndiLines:ndiLines,ndiName:ndiName,ndiKind:ndiKind,ndis:function(){return NDIS},roomFeed:roomFeed,rooms:function(){return ROOMS},liveRender:liveRender,inUse:inUse,panelsCsv:panelsCsv,readPanelsCsv:readPanelsCsv,jackOpen:jackOpen,rtrJack:rtrJack,jackSays:jackSays,panelBox:panelBox,info:info,trace:trace,describe:describe,roomTrace:roomTrace,chainBoxes:chainBoxes,monState:monState,monDown:monDown,encState:encState,encChip:encChip,deckRestartAsk:deckRestartAsk,lockChip:lockChip,takeChip:takeChip,deckState:deckState,deckLine:deckLine,monScopes:monScopes,findings:findings,devRows:devRows,mapCabEnds:mapCabEnds,patchRows:patchRows,mapCabButtons:mapCabButtons,outEndName:outEndName,stages:stages,findings:findings,suggest:suggest,devRows:devRows,mapModel:mapModel,sysModel:sysModel,portRows:portRows,portDesc:portDesc,proposedLabel:proposedLabel,renameCount:renameCount,renameList:renameList,knownEnd:knownEnd,monByFeed:monByFeed,monState:monState,parseCsv:parseCsv,portsCsv:portsCsv,readPortsCsv:readPortsCsv,csvCell:csvCell,sortRows:sortRows,ranges:ranges,natCmp:natCmp,plainIn:plainIn,plainOut:plainOut,inName:inName,outName:outName,clean:clean,plateName:plateName,rackEnd:rackEnd,plateSheetRows:plateSheetRows,labelsCsv:labelsCsv,labelFont:labelFont,renameShown:renameShown,patchOf:patchOf,jackDiffers:jackDiffers,panelStats:panelStats,patchClash:patchClash,parsePorts:parsePorts,portsText:portsText,platePorts:platePorts,setSort:function(t,v){SORTS[t]=v}});
 })();
 </script>

@@ -561,6 +561,28 @@ test('the list of rooms is saved tidied, and everyone is sent it', async t => {
   assert.deepEqual((await app.feed()).prefs.roomNames.slice(0, 2), ['Main hall', 'Rack room']);
 });
 
+test('the router is asked if it is still there, and a silent connection is made again', async t => {
+  const app = await startApp({ env: { VENUE_HUB_PING_MS: '150', VENUE_HUB_PING_WAIT_MS: '200' } });
+  t.after(app.stop);
+  const until = async (what, ok) => { for (let i = 0; i < 60; i++) { if (ok()) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+  await until('the router was never asked', () => app.rtr.state.pings >= 2);
+  // The question is not a change: nothing but PING was sent, and the connection stayed as it was
+  assert.deepEqual(app.rtr.state.writes, []);
+  const before = app.rtr.state.connects;
+  await new Promise(r => setTimeout(r, 600));
+  assert.equal(app.rtr.state.connects, before, 'an answering router is not dropped');
+  // The router stops answering without closing the connection
+  app.rtr.state.silent = true;
+  await until('the silent connection was never dropped', () => app.rtr.state.connects > before);
+  app.rtr.state.silent = false;
+  const pings = app.rtr.state.pings;
+  await until('the new connection was never asked', () => app.rtr.state.pings > pings);
+  // The screens are told a moment after the connection is back, so wait for that and not for one reading
+  let back = false;
+  for (let i = 0; i < 60 && !back; i++) { back = (await app.feed()).conn.rtr === true; if (!back) await new Promise(r => setTimeout(r, 100)); }
+  assert.equal(back, true, 'the router is shown as connected again');
+});
+
 test('one router output can be recorded on both inputs of a monitor', async t => {
   // Nothing answers at this address: the monitor is only a record here
   const app = await startApp({ mons: [{ id: 'mon-1', place: 'Booth', ip: '127.0.0.1:9', feeds: [] }] });
@@ -589,4 +611,196 @@ test('the tray icon never asks a menu item whether it is visible', () => {
   const tray = require('fs').readFileSync(require('path').join(__dirname, '..', 'deploy', 'windows', 'tray.ps1'), 'utf8');
   assert.equal(/\$(install|check|open|quit)\.Visible/.test(tray), false);
   assert.match(tray, /\$s\.newer -and \$script:canInstall\) \{ Install-Update \}/);
+});
+
+test('a monitor that hangs up at once is refusing the connection, not simply not answering', async t => {
+  const net = require('net');
+  const listen = onConn => new Promise(r => { const s = net.createServer(onConn); s.listen(0, '127.0.0.1', () => r(s)); });
+  // One takes the connection and drops it, one talks, and one is not there at all
+  const busy = await listen(c => c.destroy());
+  const well = await listen(c => { c.on('error', () => {}); c.write('SMARTVIEW DEVICE:\nModel: Pretend Monitor\nName: MON-OK\nMonitors: 2\n\nMONITOR A:\nBrightness: 200\nScopeMode: WaveformLuma\n\nMONITOR B:\nScopeMode: AudioDbvu\nAudioChannel: 1\n\n'); });
+  const gone = await listen(() => {});
+  const gonePort = gone.address().port;
+  await new Promise(r => gone.close(r));
+  const at = s => '127.0.0.1:' + s.address().port;
+  const app = await startApp({ mons: [{ id: 'mon-busy', place: 'Booth', ip: at(busy), feeds: [] }, { id: 'mon-ok', place: 'Booth', ip: at(well), feeds: [] },
+    { id: 'mon-gone', place: 'Booth', ip: '127.0.0.1:' + gonePort, feeds: [] }], env: { VENUE_SMARTVIEW_HOLD_MS: '300', VENUE_SMARTVIEW_RETRY_MS: '150' } });
+  t.after(async () => { await app.stop(); busy.close(); well.close(); });
+
+  let mons = {};
+  for (let i = 0; i < 40; i++) {
+    (await app.feed()).mons.forEach(m => { mons[m.id] = m; });
+    if (mons['mon-ok'].up && mons['mon-busy'].refusing) break;
+    await new Promise(r => setTimeout(r, 150));
+  }
+  assert.deepEqual([mons['mon-busy'].up, mons['mon-busy'].refusing], [false, true], 'taken and dropped: refusing');
+  assert.deepEqual([mons['mon-ok'].up, mons['mon-ok'].refusing, mons['mon-ok'].name], [true, false, 'MON-OK']);
+  assert.deepEqual([mons['mon-gone'].up, mons['mon-gone'].refusing], [false, false], 'nothing there: not answering');
+  // A unit with two screens says what each one is showing
+  for (let i = 0; i < 20 && (mons['mon-ok'].scopes || []).length < 2; i++) { await new Promise(r => setTimeout(r, 100)); (await app.feed()).mons.forEach(m => { mons[m.id] = m; }); }
+  assert.deepEqual(mons['mon-ok'].scopes, [{ mode: 'WaveformLuma', audio: null }, { mode: 'AudioDbvu', audio: 1 }]);
+  assert.equal(mons['mon-ok'].brightness, 200);
+  assert.deepEqual(mons['mon-busy'].scopes, []);
+  // It is never shown as connected between tries
+  for (let i = 0; i < 6; i++) { assert.equal((await app.feed()).mons.filter(m => m.id === 'mon-busy')[0].up, false); await new Promise(r => setTimeout(r, 60)); }
+});
+
+test('the router says who locked an output, which outputs wait for Take, and when no router is attached', async t => {
+  const app = await startApp();
+  t.after(app.stop);
+  const until = async (what, ok) => { for (let i = 0; i < 40; i++) { const f = await app.feed(); if (ok(f)) return f; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+  app.rtr.send('VIDEO OUTPUT LOCKS:\n0 O\n1 L\n2 U\n\nTAKE MODE:\n0 true\n1 false\n\n');
+  const f = await until('the locks never arrived', x => x.rtr.lock[1] === true && x.rtr.take[0] === true);
+  assert.deepEqual([f.rtr.lock.slice(0, 3), f.rtr.own.slice(0, 3)], [[true, true, false], [true, false, false]]);
+  assert.deepEqual(f.rtr.take.slice(0, 2), [true, false]);
+  assert.equal(f.rtr.present, true);
+  app.rtr.send('VIDEOHUB DEVICE:\nDevice present: false\n\n');
+  await until('"no router attached" never arrived', x => x.rtr.present === false);
+  app.rtr.send('VIDEOHUB DEVICE:\nDevice present: needs_update\n\n');
+  await until('"needs an update" never arrived', x => x.rtr.present === 'update');
+});
+
+test('a recorder that is full says so, one that answers reports its card, and a silent one is connected to again', async t => {
+  const net = require('net');
+  const listen = onConn => new Promise(r => { const s = net.createServer(onConn); s.listen(0, '127.0.0.1', () => r(s)); });
+  const at = s => '127.0.0.1:' + s.address().port;
+  // Too many things connected already: it says so and hangs up
+  const full = await listen(c => { c.on('error', () => {}); c.end('120 connection failed\r\n'); });
+  // One that answers every question, until told to go quiet
+  const well = { connects: 0, quiet: false, asked: [] };
+  const wellServer = await listen(c => {
+    well.connects++;
+    c.on('error', () => {});
+    c.write('500 connection info:\r\nprotocol version: 1.11\r\nmodel: Pretend Deck\r\n\r\n');
+    let buf = '';
+    c.on('data', d => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const q = buf.slice(0, i); buf = buf.slice(i + 2);
+        well.asked.push(q.split(':')[0]);
+        if (well.quiet) continue;
+        if (q === 'slot info') c.write('202 slot info:\r\nslot id: 1\r\nslot name: SD 1\r\nstatus: error\r\nrecording time: 600\r\nblocked: true\r\nremaining size: 1000\r\ntotal size: 2000\r\n\r\n');
+        else if (q === 'transport info') c.write('208 transport info:\r\nstatus: stopped\r\nslot name: SD 1\r\nclip id: none\r\nreference locked: false\r\n\r\n');
+        else if (q === 'device info') c.write('204 device info:\r\nprotocol version: 1.11\r\nmodel: Pretend Deck\r\nname: DECK-OK\r\n\r\n');
+        else c.write('200 ok\r\n');
+      }
+    });
+  });
+  const app = await startApp({ decks: [{ id: 'deck-full', place: 'Rack', ip: at(full), feed: null, returns: [] }, { id: 'deck-ok', place: 'Rack', ip: at(wellServer), feed: null, returns: [] }],
+    env: { VENUE_DECK_ASK_MS: '150', VENUE_DECK_RETRY_MS: '150' } });
+  t.after(async () => { await app.stop(); full.close(); wellServer.close(); });
+  const until = async (what, ok) => { for (let i = 0; i < 60; i++) { const d = {}; (await app.feed()).decks.forEach(k => { d[k.id] = k; }); if (ok(d)) return d; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+
+  const d = await until('the recorders never reported', x => x['deck-ok'].card === 'error' && x['deck-full'].refusing);
+  assert.deepEqual([d['deck-full'].up, d['deck-full'].refusing], [false, true]);
+  assert.deepEqual([d['deck-ok'].up, d['deck-ok'].refusing, d['deck-ok'].name], [true, false, 'DECK-OK']);
+  assert.deepEqual([d['deck-ok'].card, d['deck-ok'].blocked, d['deck-ok'].refLocked], ['error', true, false]);
+  // Only questions were ever sent
+  assert.deepEqual([...new Set(well.asked)].sort(), ['device info', 'notify', 'slot info', 'transport info']);
+  // An answering recorder is left alone; one that goes quiet without closing is connected to again
+  const before = well.connects;
+  await new Promise(r => setTimeout(r, 700));
+  assert.equal(well.connects, before);
+  well.quiet = true;
+  for (let i = 0; i < 60 && well.connects === before; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal(well.connects > before, true, 'the silent connection was dropped and made again');
+  well.quiet = false;
+});
+
+test('an Engineer can restart a recorder, and one that is recording needs that confirmed', async t => {
+  const net = require('net');
+  const deckState = { status: 'stopped', got: [] };
+  const server = await new Promise(r => { const s = net.createServer(c => {
+    c.on('error', () => {});
+    c.write('500 connection info:\r\nprotocol version: 1.11\r\nmodel: Pretend Deck\r\n\r\n');
+    let buf = '';
+    c.on('data', d => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const q = buf.slice(0, i); buf = buf.slice(i + 2);
+        deckState.got.push(q);
+        if (q === 'transport info') c.write('208 transport info:\r\nstatus: ' + deckState.status + '\r\nclip id: none\r\n\r\n');
+        else if (q === 'device info') c.write('204 device info:\r\nmodel: Pretend Deck\r\nname: DECK-R\r\n\r\n');
+        else if (q === 'slot info') c.write('202 slot info:\r\nslot name: SD 1\r\nstatus: mounted\r\n\r\n');
+        else c.write('200 ok\r\n');
+      }
+    });
+  }); s.listen(0, '127.0.0.1', () => r(s)); });
+  const app = await startApp({ decks: [{ id: 'rec-1', place: 'Rack', ip: '127.0.0.1:' + server.address().port, feed: null, returns: [] }], env: { VENUE_DECK_ASK_MS: '150' } });
+  t.after(async () => { await app.stop(); server.close(); });
+  const until = async (what, ok) => { for (let i = 0; i < 50; i++) { const f = await app.feed(); if (ok(f.decks[0])) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+  const sent = () => deckState.got.filter(q => q === 'reboot').length;
+  await until('the recorder never answered', k => k.up && k.name === 'DECK-R');
+
+  // Without a PIN set there is no way to tell an Engineer from anyone else, so it is refused
+  let r = await app.post('/devices', { action: 'deck-reboot', id: 'rec-1' });
+  assert.equal(r.status >= 400, true);
+  r = await app.post('/auth/pin', { pin: '482915' });
+  const cookie = r.cookie;
+  // Someone who has not entered the PIN is refused
+  r = await app.post('/devices', { action: 'deck-reboot', id: 'rec-1' });
+  assert.equal(r.status >= 400, true);
+  assert.equal(sent(), 0, 'nothing reached the recorder');
+
+  // Recording: refused until that is confirmed
+  deckState.status = 'record';
+  await until('recording never showed', k => k.status === 'record');
+  r = await app.post('/devices', { action: 'deck-reboot', id: 'rec-1' }, { cookie });
+  assert.equal(r.status >= 400, true);
+  assert.match(r.text, /is recording/);
+  assert.equal(sent(), 0, 'a recording recorder is not restarted without the confirmation');
+  r = await app.post('/devices', { action: 'deck-reboot', id: 'rec-1', recording: true }, { cookie });
+  assert.equal(r.status < 300, true);
+  for (let i = 0; i < 30 && sent() < 1; i++) await new Promise(x => setTimeout(x, 50));
+  assert.equal(sent(), 1);
+
+  // Not recording: one request, no extra confirmation needed
+  deckState.status = 'stopped';
+  await until('stopped never showed', k => k.status === 'stopped');
+  r = await app.post('/devices', { action: 'deck-reboot', id: 'rec-1' }, { cookie });
+  assert.equal(r.status < 300, true);
+  for (let i = 0; i < 30 && sent() < 2; i++) await new Promise(x => setTimeout(x, 50));
+  assert.equal(sent(), 2);
+  // Apart from the restart, only questions were ever sent
+  assert.deepEqual([...new Set(deckState.got.map(q => q.split(':')[0]))].sort(), ['device info', 'notify', 'reboot', 'slot info', 'transport info']);
+  assert.match(app.log(), /Restart sent to recorder DECK-R while it was recording\./);
+});
+
+test('a streaming encoder reports whether the stream is up, and its stream key is never asked for or passed on', async t => {
+  const http = require('http');
+  const enc = { asked: [], status: 'Streaming' };
+  const server = await new Promise(r => { const s = http.createServer((req, res) => {
+    enc.asked.push(req.method + ' ' + req.url);
+    const send = o => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+    if (req.url === '/control/api/v1/system/product') send({ deviceName: 'ENC-1', productName: 'Blackmagic Streaming Encoder HD', softwareVersion: '3.4' });
+    // A real encoder does not put the key here. This one does, to prove it would go no further
+    else if (req.url === '/control/api/v1/livestreams/0') send({ status: enc.status, bitrate: 6000000, effectiveVideoFormat: '1920x1080p30', duration: 125, key: 'SECRET-STREAM-KEY', url: 'rtmp://example.invalid/live' });
+    else { res.writeHead(404); res.end(); }
+  }); s.listen(0, '127.0.0.1', () => r(s)); });
+  const at = '127.0.0.1:' + server.address().port;
+  const app = await startApp({ encs: [{ id: 'enc-1', place: 'Rack', ip: at, feed: 6 }], env: { VENUE_ENC_ASK_MS: '150' } });
+  t.after(async () => { await app.stop(); server.close(); });
+  const until = async (what, ok) => { for (let i = 0; i < 50; i++) { const f = await app.feed(); if (ok(f.encs[0])) return f; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+  const f = await until('the encoder never reported', e => e.up && e.status === 'Streaming' && e.name === 'ENC-1');
+  const e = f.encs[0];
+  assert.deepEqual([e.model, e.status, e.bitrate, e.format, e.duration, e.feed], ['Blackmagic Streaming Encoder HD', 'Streaming', 6000000, '1920x1080p30', 125, 6]);
+  // Nothing the encoder sent beyond the named fields reaches a browser
+  assert.equal(JSON.stringify(f).includes('SECRET-STREAM-KEY'), false);
+  assert.equal(JSON.stringify(f).includes('example.invalid'), false);
+  enc.status = 'Interrupted';
+  await until('the interruption never showed', x => x.status === 'Interrupted');
+  // Only the two questions were ever asked, and nothing was sent that changes the encoder
+  assert.deepEqual([...new Set(enc.asked)].sort(), ['GET /control/api/v1/livestreams/0', 'GET /control/api/v1/system/product']);
+  // Nothing of the key is written to a file either
+  assert.equal(JSON.stringify(app.file('venue.json')).includes('SECRET'), false);
+  // An address where no streaming encoder answers is not added as one
+  const r = await app.post('/devices', { action: 'add', role: 'enc', ip: '10.255.255.1' });
+  assert.equal(r.status >= 400, true);
+  // The router output that feeds it can be set, and it can be removed
+  assert.equal((await app.post('/devices', { action: 'enc-feed', id: 'enc-1', port: 9 })).status < 300, true);
+  assert.equal(app.file('venue.json').encs[0].feed, 9);
+  assert.equal((await app.post('/devices', { action: 'remove', id: 'enc-1' })).status < 300, true);
+  assert.deepEqual(app.file('venue.json').encs, []);
 });

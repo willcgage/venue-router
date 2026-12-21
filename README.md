@@ -4,7 +4,7 @@ A web console that shows what every screen in a building is displaying and trace
 
 There is no installer yet. See [Download and install](#download-and-install) for the steps to set it up by hand.
 
-**It watches, with one exception.** Nothing in this project changes a route, a lock, a recording or any other setting on a device. Routers and switchers are listened to, and recorders are only asked for their status. Routing changes made in the page are either refused (Live) or pretend (Sandbox). The exception is names: an engineer who has entered the PIN can send new port names to the main router and new input names to the main switcher from the Ports page, after reviewing and confirming them. See "Renaming on the router" and "Renaming on the switcher" below.
+**It watches, with two exceptions.** Nothing in this project changes a route, a lock, a recording or any other setting on a device. Routers and switchers are listened to, and recorders are only asked for their status. Every ten seconds a router is also asked the protocol's own "are you there" question (`PING`), which changes nothing. Routing changes made in the page are either refused (Live) or pretend (Sandbox). The exception is names: an engineer who has entered the PIN can send new port names to the main router and new input names to the main switcher from the Ports page, after reviewing and confirming them. See "Renaming on the router" and "Renaming on the switcher" below. The other exception is restarting a recorder: an engineer who has entered the PIN can restart a HyperDeck from the Devices page, after confirming. See "Restarting a recorder" below.
 
 ## What it does
 
@@ -272,6 +272,7 @@ The computer must be able to reach these ports on your devices:
 | HyperDeck recorder | TCP 9993 |
 | Teranex converter | TCP 9800 |
 | SmartView monitor | TCP 9992 |
+| Streaming Encoder | HTTP, port 80 |
 | Magewell NDI converter | TCP 80 |
 
 ### 2. Download it
@@ -689,6 +690,7 @@ A device is added in one of three ways:
 | Recorder (HyperDeck) | Watched for recording status and disk space. See below. |
 | Converter (Teranex) | Watched for its conversion and input signal, and traced through. See below. |
 | Monitor (SmartView) | Tied to the router output that feeds it, and watched for which input it is on. See below. |
+| Streaming encoder (Blackmagic) | Tied to the router output that feeds it, and watched for whether the stream is up. See below. |
 
 **One room switcher feeding another.** Where an output of one room switcher is cabled into an input of another, open the switcher that receives the cable on the Devices page. Under "Add a link", choose its input and the other switcher's output, then Add. From then on a path that reaches that input carries on through the other switcher to whatever it is showing, and both ends say what they are cabled to on the Ports page. An input holds one link; adding another for the same input replaces it. The × on a link removes it.
 
@@ -734,8 +736,32 @@ A SmartView added on the Devices page is watched over its own protocol (TCP 9992
 - The router output that feeds it is marked with the monitor's name, so a path ends at a real monitor and not only a router port.
 - If the monitor is switched to a different input from the one that feed arrives on, the row says so. This catches "the router is right but the monitor is on the wrong input".
 - The Devices page shows each monitor's model, name, selected input, brightness and tally border.
+- A SmartScope says what each of its two screens is set to show, such as waveform, vectorscope or audio meters. The Devices page and the System map show this as Screen A and Screen B, the names the unit uses.
+- A monitor that takes the connection and hangs up at once is shown as "Refusing the connection", not "Not answering". It is on the network and running, and will not talk to this app. Restart the monitor, or close other software connected to it. Blackmagic's protocol has no restart command, so this app cannot do it for you.
 
 The app needs to know which router outputs feed each monitor, in order with SDI 1 first. Where one output is cabled to both inputs of a monitor, such as a scope showing two views of the same picture, add that output twice. This is guessed from the monitor's name: a monitor named `MON-12` matches a router label such as `MON 12`. It can be set on the Devices page when there is no match.
+
+What the recorder says about itself is shown too:
+
+- **Refusing the connection.** A HyperDeck takes a limited number of connections. One that is full turns this app away, and is shown as "Refusing the connection", not "Not answering".
+- **The card.** "Card error", "Card cannot be recorded to" and "No card" are shown in place of "Not recording". The System map's detail also says whether the recorder is locked to reference.
+- **A silent connection.** Every question gets an answer, so a recorder that has said nothing for more than two rounds of questions is connected to again.
+
+### Restarting a recorder
+
+The HyperDeck protocol has a `reboot` command, and it is the one thing this app can send that changes a recorder. It is on the Devices page, under Edit for a recorder, as "Restart this recorder".
+
+- Only an engineer who has entered the PIN can use it. With no PIN set it is refused.
+- It always asks first. The recorder is off for about a minute and cannot record or play until it is back.
+- If the recorder is recording, the question says so and the button reads "Stop the recording and restart". The server checks again when the request arrives, and refuses a restart of a recording recorder that was not confirmed in those words.
+- A recorder that is not answering cannot be restarted from here.
+- Each restart is written to the app's log.
+
+### Streaming encoders
+
+A Blackmagic Streaming Encoder HD or 4K added on the Devices page is asked two things over its REST API, every five seconds: what it is, and the state of its stream. The page shows "Streaming" with the bitrate and how long it has run, "Connecting to the stream", "Stream interrupted" or "Not streaming". An interrupted stream is listed under "Worth a look".
+
+The same API can hand out the stream key and the sign-in for the streaming service. This app never asks for them. As a second guard, only the named fields (state, bitrate, format, duration, product and device name) are copied out of an answer, so nothing else an encoder sends can reach a browser or a file. Nothing is sent that changes the encoder: the stream is not started or stopped from here.
 
 A HyperDeck reports nothing unless asked, so for recorders the server sends status questions and a request to be told about changes. It never sends record, play or stop.
 
@@ -850,12 +876,13 @@ Created on each computer and not tracked: `venue.json`, `spaces.json`, `prefs.js
 
 ## How it reads the hardware
 
-- **Routes, labels and locks** come from the Videohub Ethernet Protocol on TCP 9990. The ATEM Constellation and ATEM Mini Pro answer this protocol too, which exposes their output routing.
+- **Routes, labels and locks** come from the Videohub Ethernet Protocol on TCP 9990. The ATEM Constellation and ATEM Mini Pro answer this protocol too, which exposes their output routing. The connection is checked with the protocol's `PING` every ten seconds. Once a device has answered one, a `PING` that brings nothing back in five seconds means the connection has died without closing, for instance after the network dropped, so it is closed and made again. A device that has never answered a `PING` is left alone. A lock set from the computer this app runs on is shown as "Locked from here"; the router reports the difference. On a router with a Take button, an output that waits for it is marked "Waits for Take". A device that answers but reports no router attached, or that its software needs updating, is said so on the Devices page.
 - **Streaming and recording state** of a room switcher comes from the same ATEM protocol, on a listen-only connection.
 - **Recorder state** comes from the HyperDeck Ethernet Protocol on TCP 9993, using status queries and change notifications only.
 - **Renaming** uses the same Videohub connection as reading: the app sends an `INPUT LABELS` or `OUTPUT LABELS` block, waits for the router to acknowledge it, and then relies on the router's own report of its labels.
 - **Converter state** comes from the Teranex Ethernet Protocol on TCP 9800, listen only.
 - **Monitor state** comes from the SmartView Ethernet Protocol on TCP 9992, listen only.
+- **Streaming encoder state** comes from the Streaming Encoder Control REST API, two read-only questions.
 - **Mix state** (what is on each M/E, and which keys are on air) comes from the ATEM's own protocol through the [atem-connection](https://www.npmjs.com/package/atem-connection) library.
 
 ## Known limits

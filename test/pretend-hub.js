@@ -4,11 +4,14 @@
 const net = require('net');
 
 function startHub({ name, inL, outL, route }) {
-  const state = { inL: inL.slice(), outL: outL.slice(), route: route.slice(), writes: [] };
+  // pings counts the "are you there" questions answered. silent: true makes it stop answering anything, like a
+  // connection that has died without closing.
+  const state = { inL: inL.slice(), outL: outL.slice(), route: route.slice(), writes: [], pings: 0, silent: false, connects: 0 };
   const clients = new Set();
   const block = (head, list) => head + ':\n' + list.map((l, i) => i + ' ' + l).join('\n') + '\n\n';
   const server = net.createServer(s => {
     clients.add(s);
+    state.connects++;
     s.on('close', () => clients.delete(s));
     s.on('error', () => {});
     s.write('PROTOCOL PREAMBLE:\nVersion: 2.8\n\nVIDEOHUB DEVICE:\nDevice present: true\nModel name: Pretend Videohub\nFriendly name: ' + name
@@ -24,6 +27,8 @@ function startHub({ name, inL, outL, route }) {
         const lines = buf.slice(0, i).split('\n').filter(Boolean);
         buf = buf.slice(i + 2);
         const head = (lines[0] || '').replace(/:$/, '');
+        if (state.silent) continue;
+        if (head === 'PING') { state.pings++; s.write('ACK\n\n'); continue; }
         state.writes.push(head);
         const target = head === 'INPUT LABELS' ? state.inL : head === 'OUTPUT LABELS' ? state.outL : null;
         if (!target || lines.length < 2) { s.write('NAK\n\n'); continue; }
@@ -41,6 +46,8 @@ function startHub({ name, inL, outL, route }) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({
     port: server.address().port,
     state,
+    // Say something to everything connected, as a router does when its state changes
+    send: text => { for (const c of clients) c.write(text); },
     close: () => new Promise(done => { for (const c of clients) c.destroy(); server.close(() => done()); }),
   })));
 }

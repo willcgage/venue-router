@@ -1242,3 +1242,70 @@ test('Full patch offers the cabling form only to an engineer on the live system'
   // The test page is not a live engineer session: no column, and the empty row spans the five that are there
   assert.equal(p.patchRows().includes('data-act="map-cab"'), false);
 });
+
+test('a monitor refusing the connection is said so, with what to do', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  snap.mons = [{ id: 'mon-1', place: 'Booth', name: 'MON-A', feeds: [7], up: false, refusing: true }, { id: 'mon-2', place: 'Booth', name: 'MON-B', feeds: [8], up: false }];
+  const p = loadPage(snap);
+  assert.equal(plain(p.monState(7)).text, 'MON-A is refusing the connection');
+  assert.equal(plain(p.monState(8)).text, 'MON-B is not answering');
+  const found = plain(p.findings()).map(f => f.t);
+  assert.ok(found.includes('MON-A is refusing the connection. Restart it, or close other software connected to it.'));
+  assert.ok(found.includes('MON-B is not answering.'));
+});
+
+test('a monitor with two screens says what each one is showing', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  snap.mons = [{ id: 'mon-1', place: 'Booth', name: 'SCOPE-A', feeds: [7, 8], up: true, scopes: [{ mode: 'WaveformLuma', audio: null }, { mode: 'AudioDbvu', audio: 1 }] },
+    { id: 'mon-2', place: 'Booth', name: 'MON-B', feeds: [6], up: true, input: 'SDI 1', scopes: [] },
+    { id: 'mon-3', place: 'Booth', name: 'SCOPE-C', feeds: [], up: true, scopes: [null, { mode: 'SomethingNew', audio: 3 }] }];
+  const p = loadPage(snap);
+  assert.deepEqual(plain(p.monScopes(snap.mons[0])), ['Screen A: waveform', 'Screen B: audio meters (VU), channels 3 and 4']);
+  assert.deepEqual(plain(p.monScopes(snap.mons[1])), [], 'a monitor that reports no scope says nothing');
+  assert.deepEqual(plain(p.monScopes(snap.mons[2])), ['Screen B: SomethingNew'], 'a mode this app does not know is shown as the unit names it');
+});
+
+test('a lock says where it was set, and a recorder says when it is full or its card is bad', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  snap.rtr.lock = snap.rtr.outL.map((_, i) => i < 2); snap.rtr.own = snap.rtr.outL.map((_, i) => i === 0); snap.rtr.take = snap.rtr.outL.map((_, i) => i === 3);
+  snap.decks = [{ id: 'deck-1', place: 'Rack', name: 'DECK-A', feed: null, returns: [], up: false, refusing: true },
+    { id: 'deck-2', place: 'Rack', name: 'DECK-B', feed: null, returns: [], up: true, status: 'stopped', card: 'error' },
+    { id: 'deck-3', place: 'Rack', name: 'DECK-C', feed: null, returns: [], up: true, status: 'record', card: 'mounted', blocked: false, remainSec: 7200 },
+    { id: 'deck-4', place: 'Rack', name: 'DECK-D', feed: null, returns: [], up: true, status: 'stopped', card: 'empty' }];
+  const p = loadPage(snap);
+  assert.match(p.lockChip(0), /Locked from here/);
+  assert.match(p.lockChip(1), />Locked</);
+  assert.equal(p.lockChip(2), '');
+  assert.match(p.takeChip(3), /Waits for Take/);
+  assert.equal(p.takeChip(0), '');
+  assert.deepEqual(snap.decks.map(k => p.deckLine(k)), ['Refusing the connection', 'Card error', 'Recording, 2 h of space left', 'No card']);
+  const found = plain(p.findings()).map(f => f.t);
+  assert.ok(found.includes('DECK-A is refusing the connection. Too many things are connected to it.'));
+  assert.ok(found.includes('DECK-B reports a card error.'));
+  // A router that answers with nothing to show is said so
+  const snap2 = fixture.snapshot({ deviceLinks: true }); snap2.rtr.present = false;
+  assert.ok(plain(loadPage(snap2).findings()).some(f => /reports no router attached/.test(f.t)));
+});
+
+test('a streaming encoder says whether the stream is up, and a restart is worded for a recording', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  snap.encs = [{ id: 'enc-1', place: 'Rack', name: 'ENC-A', feed: 7, up: true, status: 'Streaming', bitrate: 6000000, duration: 4500 },
+    { id: 'enc-2', place: 'Rack', name: 'ENC-B', feed: null, up: true, status: 'Interrupted' },
+    { id: 'enc-3', place: 'Rack', name: 'ENC-C', feed: null, up: true, status: 'Idle' },
+    { id: 'enc-4', place: 'Rack', name: 'ENC-D', feed: null, up: false }];
+  const p = loadPage(snap);
+  assert.deepEqual(snap.encs.map(e => plain(p.encState(e)).text), ['Streaming, 6.0 Mb/s, for 1 h 15 min', 'Stream interrupted', 'Not streaming', 'Not answering']);
+  assert.match(p.encChip(7), /ENC-A: Streaming/);
+  assert.equal(p.encChip(8), '');
+  // The path to that output ends at the encoder, not at a screen
+  assert.equal(p.outEndName(7), 'ENC-A');
+  const found = plain(p.findings()).map(f => f.t);
+  assert.ok(found.includes('ENC-B reports the stream is interrupted.'));
+  assert.ok(found.includes('ENC-D is not answering.'));
+  // The restart question
+  const idle = plain(p.deckRestartAsk({ name: 'DECK-A', status: 'stopped' })), rec = plain(p.deckRestartAsk({ name: 'DECK-A', status: 'record' }));
+  assert.deepEqual([idle.rec, idle.yes], [false, 'Restart']);
+  assert.match(idle.text, /^Restart DECK-A\?/);
+  assert.deepEqual([rec.rec, rec.yes], [true, 'Stop the recording and restart']);
+  assert.match(rec.text, /DECK-A is recording\. Restarting it stops the recording/);
+});
