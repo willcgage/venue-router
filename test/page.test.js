@@ -1309,3 +1309,24 @@ test('a streaming encoder says whether the stream is up, and a restart is worded
   assert.deepEqual([rec.rec, rec.yes], [true, 'Stop the recording and restart']);
   assert.match(rec.text, /DECK-A is recording\. Restarting it stops the recording/);
 });
+
+test('a display is the end of a path: after its decoder, or on a router output of its own', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  snap.ndis = [{ id: 'ndi-1', kind: 'encoder', ndiName: 'TX-A', unit: 'ENC-A', feed: 7, up: true, signIn: 'ok', place: 'Rack' },
+    { id: 'ndi-2', kind: 'decoder', unit: 'DEC-A', source: 'P1', from: 'ndi-1', up: true, signIn: 'ok', place: 'Lobby' }];
+  snap.disps = [{ id: 'disp-1', place: 'Lobby', name: 'Lobby left', unit: 'DISP-A', model: 'QB00X', from: 'ndi-2', feed: null, power: 'standby', up: true },
+    { id: 'disp-2', place: 'Cafe', name: '', unit: '', model: 'QB00X', from: null, feed: 9, power: 'on', up: true },
+    { id: 'disp-3', place: 'Hall', name: '', unit: 'DISP-C', model: 'QB00X', from: null, feed: null, up: false }];
+  const p = loadPage(snap);
+  assert.deepEqual(snap.disps.map(d => p.dispName(d)), ['Lobby left', 'Display in Cafe', 'DISP-C']);
+  assert.deepEqual(snap.disps.map(d => plain(p.dispState(d)).text), ['In standby', 'On', 'Not answering']);
+  assert.deepEqual(snap.disps.map(d => p.dispSrcText(d)), ['Plugged into DEC-A', 'Router out 10', 'What feeds it is not set']);
+  // The decoder's own lines name the screen and its state
+  assert.ok(plain(p.ndiLines(snap.ndis[1])).includes('Screen: Lobby left, in standby'));
+  assert.match(p.ndiDisplaysHtml(false), /Lobby left, in standby/);
+  // A display on a router output is the name at the end of that output
+  assert.equal(p.outEndName(9), 'Display in Cafe');
+  assert.ok(plain(p.findings()).map(x => x.t).includes('DISP-C is not answering.'));
+  const rows = plain(p.devRows()).filter(r => r.role === 'Display');
+  assert.deepEqual(rows.map(r => r.conn), ['Plugged into DEC-A', 'Router out 10', 'What feeds it is not set']);
+});

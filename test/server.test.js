@@ -804,3 +804,39 @@ test('a streaming encoder reports whether the stream is up, and its stream key i
   assert.equal((await app.post('/devices', { action: 'remove', id: 'enc-1' })).status < 300, true);
   assert.deepEqual(app.file('venue.json').encs, []);
 });
+
+test('a Samsung display reports its name and whether it is on, and nothing but a read is ever sent to it', async t => {
+  const tv = { power: 'standby', name: 'DISP-A', asked: [] };
+  const server = require('node:http').createServer((q, r) => {
+    tv.asked.push(q.method + ' ' + q.url);
+    r.writeHead(200, { 'Content-Type': 'application/json' });
+    r.end(JSON.stringify({ device: { type: 'Samsung SmartTV', name: tv.name, modelName: 'QB00X', PowerState: tv.power, wifiMac: 'aa:bb:cc:dd:ee:ff', id: 'uuid:SECRET-ID' }, name: tv.name }));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const at = '127.0.0.1:' + server.address().port;
+  const app = await startApp({ disps: [{ id: 'disp-1', place: 'Lobby', name: '', ip: at, from: null, feed: null }], env: { VENUE_DISP_ASK_MS: '150' } });
+  t.after(async () => { await app.stop(); server.close(); });
+  const until = async (what, ok) => { for (let i = 0; i < 50; i++) { const f = await app.feed(); if (ok(f.disps[0])) return f; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+  const f = await until('the display never reported', d => d.up && d.power === 'standby');
+  assert.deepEqual([f.disps[0].unit, f.disps[0].model, f.disps[0].place], ['DISP-A', 'QB00X', 'Lobby']);
+  // Only the named fields are passed on
+  assert.equal(JSON.stringify(f).includes('SECRET-ID'), false);
+  assert.equal(JSON.stringify(f).includes('aa:bb:cc'), false);
+  tv.power = 'on';
+  await until('turning on never showed', d => d.power === 'on');
+  // A display that was never named reports its family name, which is not taken as a name
+  tv.name = 'Samsung QBC Series';
+  await until('the family name was taken as a name', d => d.unit === '');
+  // What is plugged into it is recorded here: a router output, or nothing
+  assert.equal((await app.post('/devices', { action: 'disp-src', id: 'disp-1', src: 'out:9' })).status < 300, true);
+  assert.deepEqual([app.file('venue.json').disps[0].feed, app.file('venue.json').disps[0].from], [9, null]);
+  assert.equal((await app.post('/devices', { action: 'disp-src', id: 'disp-1', src: 'ndi:ndi-404' })).status >= 400, true, 'a decoder that is not in the list is refused');
+  assert.equal((await app.post('/devices', { action: 'disp-src', id: 'disp-1', src: '' })).status < 300, true);
+  assert.deepEqual([app.file('venue.json').disps[0].feed, app.file('venue.json').disps[0].from], [null, null]);
+  assert.equal((await app.post('/devices', { action: 'disp-name', id: 'disp-1', name: 'Lobby left' })).status < 300, true);
+  assert.equal(app.file('venue.json').disps[0].name, 'Lobby left');
+  // Every request to the display was the one plain read
+  assert.deepEqual([...new Set(tv.asked)], ['GET /api/v2/']);
+  assert.equal((await app.post('/devices', { action: 'remove', id: 'disp-1' })).status < 300, true);
+  assert.deepEqual(app.file('venue.json').disps, []);
+});

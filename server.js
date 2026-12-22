@@ -323,7 +323,7 @@ function readLive(s) {
 
 // venue.json says where each device is, which rooms have their own switcher, and how rooms are cabled to the core.
 const VENUE_FILE = dataFile('venue.json');
-let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], encs: [], links: [], roomLinks: [] };
+let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], encs: [], disps: [], links: [], roomLinks: [] };
 try { venue = { ...venue, ...JSON.parse(fs.readFileSync(VENUE_FILE, 'utf8')) }; } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
 // roomLinks: one room switcher cabled into another, as { from, out, to, input }: output "out" of switcher "from" goes
 // to input "input" of switcher "to". Both counted as the switcher reports them, from 0.
@@ -430,6 +430,54 @@ function streamEncoder(ip, onChange) {
     else st.up = false;
     tell();
     timer = setTimeout(ask, ENC_ASK_MS);
+  }
+  ask();
+  return st;
+}
+
+// A Samsung commercial display, over the description it gives to anything on its network at port 8001. One plain
+// read, no sign-in: the name it was given, its model, and whether it is on or in standby. Nothing is ever sent to
+// its control port, so the app cannot turn a screen on or off or change its input.
+const DISP_ASK_MS = +process.env.VENUE_DISP_ASK_MS || 15000;
+function dispAsk(ip, ms) {
+  return new Promise(resolve => {
+    const at = String(ip).split(':');
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    const req = http.get({ host: at[0], port: +at[1] || 8001, path: '/api/v2/', timeout: ms, headers: { Accept: 'application/json' } }, res => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', d => { text += d; if (text.length > 20000) req.destroy(); });
+      res.on('end', () => { let body = null; try { body = JSON.parse(text); } catch (e) {} finish(res.statusCode === 200 && body && typeof body === 'object' ? body : null); });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => finish(null));
+    req.on('close', () => finish(null));
+  });
+}
+// Only these are copied out of what a display says
+function dispRead(body) {
+  const d = body && body.device && typeof body.device === 'object' ? body.device : null;
+  if (!d || !/samsung/i.test(String(d.type || '') + ' ' + String(d.name || ''))) return null;
+  const power = String(d.PowerState || '').toLowerCase();
+  // A display that was never named reports its family, such as "Samsung QBC Series", which says nothing
+  const name = encText(d.name);
+  return { model: encText(d.modelName) || encText(d.model), unit: name && !/^samsung\b.*\bseries$/i.test(name.trim()) ? name.trim() : '', power: power === 'on' || power === 'standby' ? power : null };
+}
+async function probeDisp(ip, ms) { const r = dispRead(await dispAsk(ip, ms)); return { ip, model: r && (r.model || 'Samsung display'), name: r ? r.unit : null, isDisp: !!r }; }
+function display(ip, onChange) {
+  const st = { model: null, unit: '', power: null, up: false };
+  let closed = false, timer = null, last = '';
+  Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearTimeout(timer); } });
+  async function ask() {
+    if (closed) return;
+    const r = dispRead(await dispAsk(ip, 4000));
+    if (closed) return;
+    if (r) { st.up = true; st.model = r.model || st.model; st.unit = r.unit; st.power = r.power; }
+    else { st.up = false; st.power = null; }
+    const now = JSON.stringify(st);
+    if (now !== last) { last = now; onChange(); }
+    timer = setTimeout(ask, DISP_ASK_MS);
   }
   ask();
   return st;
@@ -651,7 +699,7 @@ function firstTimeSetup() {
     log('Venue Router is not set up yet. Open http://localhost:' + PORT + ' on this computer and enter the router and switcher addresses.');
   });
 }
-function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip)); }
+function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip), disps.map(d => d.ip)); }
 
 // Floor plan: pin positions live in floor.json, the plan image in floor-image.bin. Both are local files only.
 const FLOOR_FILE = dataFile('floor.json');
@@ -986,6 +1034,7 @@ function push() {
   mons.forEach(m => { ups['Monitor ' + (m.st.name || m.id)] = m.st.up; });
   ndis.forEach(n => { ups['NDI converter ' + (n.name || n.id)] = n.st.up; });
   encs.forEach(e => { ups['Streaming encoder ' + (e.st.name || e.id)] = e.st.up; });
+  disps.forEach(d => { ups['Display ' + (d.name || d.st.unit || d.id)] = d.st.up; });
   for (const k of Object.keys(ups)) { if (upSeen[k] !== undefined && upSeen[k] !== ups[k]) log(k + (ups[k] ? ' is answering again.' : ' stopped answering.')); upSeen[k] = ups[k]; }
   const strip = ({ up, ...rest }) => rest;
   const data = { version: VERSION, rtr: strip(rtr), sw: { ...strip(sw), mix }, conn: { rtr: rtr.up, sw: sw.up, mix: mixUp }, normal, pin: !!authCfg,
@@ -997,6 +1046,7 @@ function push() {
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
     encs: encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed, ...e.st, up: e.st.up })),
+    disps: disps.map(d => ({ id: d.id, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, ...d.st, up: d.st.up })),
     ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up, from: ndiShows(n) })), mwSignIn: !!mwAuth,
     update: { latest: update.latest, newer: update.newer, url: update.url, checked: update.checked, error: update.error, notes: update.newer ? update.notes || [] : [] },
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
@@ -1006,7 +1056,7 @@ function push() {
   // Device addresses only go to engineers. Everyone else gets the same state without them.
   const taken = '{"taken":"' + new Date().toISOString() + '",';
   lastJson = taken + body.slice(1);
-  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), encs: data.encs.map(({ ip, ...e }) => e), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
+  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), encs: data.encs.map(({ ip, ...e }) => e), disps: data.disps.map(({ ip, ...d }) => d), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
   for (const [res, eng] of clients) res.write('data: ' + (eng ? lastJson : lastPublic) + '\n\n');
 }
 
@@ -1021,6 +1071,8 @@ let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, fe
 const saveMons = () => { venue.mons = mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds })); };
 // Streaming encoders. feed is the router output cabled to the encoder's input, counted from 0, or null
 let encs = (venue.encs || []).map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: Number.isInteger(e.feed) && e.feed >= 0 ? e.feed : null, st: streamEncoder(e.ip, changed) }));
+let disps = (venue.disps || []).map(d => ({ id: d.id, place: d.place || '', name: d.name || '', ip: d.ip, from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: display(d.ip, changed) }));
+const saveDisps = () => { venue.disps = disps.map(d => ({ id: d.id, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed })); };
 const saveEncs = () => { venue.encs = encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed === undefined ? null : e.feed })); };
 // feed is the router output cabled to an encoder's input, counted from 0, or null
 let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, feed: Number.isInteger(n.feed) && n.feed >= 0 ? n.feed : null, st: magewell(n.ip, changed) }));
@@ -1070,6 +1122,7 @@ async function deviceChange(body) {
   const place = String(body.place || '').trim().slice(0, 60);
   // NDI converters: their place, the name you give them (they report none without signing in), and removing them
   const nd = ndis.find(x => x.id === body.id);
+  if (nd && body.action === 'remove') { disps.forEach(d => { if (d.from === nd.id) d.from = null; }); saveDisps(); }
   if (nd && (body.action === 'place' || body.action === 'ndi-name' || body.action === 'ndi-feed' || body.action === 'remove')) {
     if (body.action === 'place') { if (!place) throw new Error('Enter where the device is.'); nd.place = place; }
     else if (body.action === 'ndi-feed') {
@@ -1090,6 +1143,7 @@ async function deviceChange(body) {
     else if (convs.some(x => x.id === body.id)) { convs.find(x => x.id === body.id).place = place; saveConvs(); }
     else if (mons.some(x => x.id === body.id)) { mons.find(x => x.id === body.id).place = place; saveMons(); }
     else if (encs.some(x => x.id === body.id)) { encs.find(x => x.id === body.id).place = place; saveEncs(); }
+    else if (disps.some(x => x.id === body.id)) { disps.find(x => x.id === body.id).place = place; saveDisps(); }
     else { const r = rooms.find(x => x.id === body.id); if (!r) throw new Error('That device is no longer in the list.'); r.place = place; venue.rooms.find(x => x.id === r.id).place = place; }
   } else if (body.action === 'deck-reboot') {
     // Restarting a recorder stops whatever it is recording. The page asks first, and asks again in stronger words
@@ -1109,6 +1163,29 @@ async function deviceChange(body) {
     if (port !== null && !(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router output.');
     en.feed = port;
     saveEncs();
+  } else if (body.action === 'disp-src' || body.action === 'disp-name') {
+    const dp = disps.find(x => x.id === body.id);
+    if (!dp) throw new Error('That display is no longer in the list.');
+    if (body.action === 'disp-name') dp.name = String(body.name || '').trim().slice(0, 60);
+    else {
+      // What is plugged into the display: a decoder on the network, a router output, or nothing recorded
+      const m = /^(ndi|out):(.+)$/.exec(String(body.src || ''));
+      if (!m) { dp.from = null; dp.feed = null; }
+      else if (m[1] === 'ndi') {
+        if (!ndis.some(n => n.id === m[2])) throw new Error('That decoder is no longer in the list.');
+        dp.from = m[2]; dp.feed = null;
+      } else {
+        const port = +m[2];
+        if (!(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router output.');
+        dp.feed = port; dp.from = null;
+      }
+    }
+    saveDisps();
+  } else if (body.action === 'remove' && disps.some(x => x.id === body.id)) {
+    const dp = disps.find(x => x.id === body.id);
+    dp.st.stop();
+    disps = disps.filter(x => x !== dp);
+    saveDisps();
   } else if (body.action === 'remove' && encs.some(x => x.id === body.id)) {
     const en = encs.find(x => x.id === body.id);
     en.st.stop();
@@ -1205,6 +1282,14 @@ async function deviceChange(body) {
       let n = 1; while (ndis.some(x => x.id === 'ndi-' + n)) n++;
       ndis.push({ id: 'ndi-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, st: magewell(ip, changed) });
       saveNdis(); saveVenue(); lastBody = ''; changed();
+      return;
+    }
+    if (body.role === 'disp') {
+      const d = await probeDisp(ip, 3000);
+      if (!d.isDisp) throw new Error('No Samsung display answered at that address.');
+      let n = 1; while (disps.some(x => x.id === 'disp-' + n)) n++;
+      disps.push({ id: 'disp-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: display(ip, changed) });
+      saveDisps(); saveVenue(); lastBody = ''; changed();
       return;
     }
     if (body.role === 'enc') {
@@ -1352,9 +1437,9 @@ http.createServer((req, res) => {
     if (scanning) { res.writeHead(429); res.end('A search is already running. Wait for it to finish.'); return; }
     scanning = true;
     const jobs = [];
-    const deckJobs = [], convJobs = [], monJobs = [], ndiJobs = [], encJobs = [];
-    prefixes.forEach(p => { for (let i = 1; i < 255; i++) { jobs.push(probe(p + '.' + i, 1800)); deckJobs.push(probeDeck(p + '.' + i, 1800)); convJobs.push(probeConv(p + '.' + i, 1800)); monJobs.push(probeMon(p + '.' + i, 1800)); encJobs.push(probeEnc(p + '.' + i, 1800)); ndiJobs.push(probeNdi(p + '.' + i, 2500)); } });
-    Promise.all([Promise.all(jobs), Promise.all(deckJobs), Promise.all(convJobs), Promise.all(monJobs), Promise.all(ndiJobs), Promise.all(encJobs)]).then(([all, dks, cvs, mns, nds, ens]) => {
+    const deckJobs = [], convJobs = [], monJobs = [], ndiJobs = [], encJobs = [], dispJobs = [];
+    prefixes.forEach(p => { for (let i = 1; i < 255; i++) { jobs.push(probe(p + '.' + i, 1800)); deckJobs.push(probeDeck(p + '.' + i, 1800)); convJobs.push(probeConv(p + '.' + i, 1800)); monJobs.push(probeMon(p + '.' + i, 1800)); encJobs.push(probeEnc(p + '.' + i, 1800)); dispJobs.push(probeDisp(p + '.' + i, 1800)); ndiJobs.push(probeNdi(p + '.' + i, 2500)); } });
+    Promise.all([Promise.all(jobs), Promise.all(deckJobs), Promise.all(convJobs), Promise.all(monJobs), Promise.all(ndiJobs), Promise.all(encJobs), Promise.all(dispJobs)]).then(([all, dks, cvs, mns, nds, ens, dps]) => {
       scanning = false;
       const known = knownIps();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -1365,7 +1450,8 @@ http.createServer((req, res) => {
           .concat(cvs.filter(c => c.model).map(c => ({ ip: c.ip, model: c.model, kind: 'conv', known: known.includes(c.ip) })))
           .concat(mns.filter(m => m.model).map(m => ({ ip: m.ip, model: m.model, name: m.name, kind: 'mon', known: known.includes(m.ip) })))
           .concat(nds.filter(n => n.model).map(n => ({ ip: n.ip, model: n.model, kind: 'ndi', known: known.includes(n.ip) })))
-          .concat(ens.filter(e => e.isEnc).map(e => ({ ip: e.ip, model: e.model, name: e.name, kind: 'enc', known: known.includes(e.ip) }))),
+          .concat(ens.filter(e => e.isEnc).map(e => ({ ip: e.ip, model: e.model, name: e.name, kind: 'enc', known: known.includes(e.ip) })))
+          .concat(dps.filter(d => d.isDisp).map(d => ({ ip: d.ip, model: d.model, name: d.name, kind: 'disp', known: known.includes(d.ip) }))),
         other: all.filter(d => d.answered && !d.present).length,
       }));
     });

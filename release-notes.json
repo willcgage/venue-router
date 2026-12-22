@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.21.0",
+    "date": "2026-12-21",
+    "summary": "Samsung displays: a path can now end at the screen itself, with whether it is on.",
+    "changes": [
+      "New: a Samsung commercial display can be added on the Devices page, by address or with \"Find devices\". It shows the name the display was given, its model, and whether it is on or in standby.",
+      "On the Devices page, pick what is plugged into each display: a decoder on the network, or a router output. A display cannot say this itself, so it is recorded once.",
+      "A display that was never named can be given a name here. The name is kept in this app and is not sent to the display.",
+      "A decoder now names its screen and the screen's state, as in \"Screen: Lobby left, in standby\". \"Displays on the network\" shows it too.",
+      "A display that stops answering is listed under \"Worth a look\". Standby is not, since that is normal.",
+      "Displays are only read. The app cannot turn a screen on or off, and does not read which input it is on."
+    ]
+  },
+  {
     "version": "1.20.0",
     "date": "2026-12-20",
     "summary": "More of what monitors, routers and recorders report, a recorder restart for Engineers, and Streaming Encoder status.",

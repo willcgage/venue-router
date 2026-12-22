@@ -273,6 +273,7 @@ The computer must be able to reach these ports on your devices:
 | Teranex converter | TCP 9800 |
 | SmartView monitor | TCP 9992 |
 | Streaming Encoder | HTTP, port 80 |
+| Samsung display | HTTP, port 8001 |
 | Magewell NDI converter | TCP 80 |
 
 ### 2. Download it
@@ -690,6 +691,7 @@ A device is added in one of three ways:
 | Recorder (HyperDeck) | Watched for recording status and disk space. See below. |
 | Converter (Teranex) | Watched for its conversion and input signal, and traced through. See below. |
 | Monitor (SmartView) | Tied to the router output that feeds it, and watched for which input it is on. See below. |
+| Display (Samsung) | The screen itself. Tied to the decoder or router output plugged into it, and watched for whether it is on. See below. |
 | Streaming encoder (Blackmagic) | Tied to the router output that feeds it, and watched for whether the stream is up. See below. |
 
 **One room switcher feeding another.** Where an output of one room switcher is cabled into an input of another, open the switcher that receives the cable on the Devices page. Under "Add a link", choose its input and the other switcher's output, then Add. From then on a path that reaches that input carries on through the other switcher to whatever it is showing, and both ends say what they are cabled to on the Ports page. An input holds one link; adding another for the same input replaces it. The × on a link removes it.
@@ -756,6 +758,14 @@ The HyperDeck protocol has a `reboot` command, and it is the one thing this app 
 - If the recorder is recording, the question says so and the button reads "Stop the recording and restart". The server checks again when the request arrives, and refuses a restart of a recording recorder that was not confirmed in those words.
 - A recorder that is not answering cannot be restarted from here.
 - Each restart is written to the app's log.
+
+### Displays
+
+A Samsung commercial display added on the Devices page is asked one thing every fifteen seconds: its own description, which any device on its network can read without a sign-in. From that the app takes the name the display was given, its model, and whether it is on or in standby. Nothing else in the answer is kept.
+
+A display does not say what is plugged into it, so that is recorded once on the Devices page: a decoder on the network, or a router output. A path then ends at the screen, as in "Lobby left, in standby", which explains a dark screen at a glance. A display that was never named reports only its family name; type a name on the Devices page, which is kept in this app and not sent to the display.
+
+Nothing is sent to a display's control port. The app cannot turn a screen on or off, and it does not read which input the screen is on.
 
 ### Streaming encoders
 
@@ -882,6 +892,7 @@ Created on each computer and not tracked: `venue.json`, `spaces.json`, `prefs.js
 - **Renaming** uses the same Videohub connection as reading: the app sends an `INPUT LABELS` or `OUTPUT LABELS` block, waits for the router to acknowledge it, and then relies on the router's own report of its labels.
 - **Converter state** comes from the Teranex Ethernet Protocol on TCP 9800, listen only.
 - **Monitor state** comes from the SmartView Ethernet Protocol on TCP 9992, listen only.
+- **Display state** comes from the description a Samsung display gives at port 8001, one read-only request.
 - **Streaming encoder state** comes from the Streaming Encoder Control REST API, two read-only questions.
 - **Mix state** (what is on each M/E, and which keys are on air) comes from the ATEM's own protocol through the [atem-connection](https://www.npmjs.com/package/atem-connection) library.
 
