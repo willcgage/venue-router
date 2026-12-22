@@ -437,8 +437,50 @@ function streamEncoder(ip, onChange) {
 
 // A Samsung commercial display, over the description it gives to anything on its network at port 8001. One plain
 // read, no sign-in: the name it was given, its model, and whether it is on or in standby. Nothing is ever sent to
-// its control port, so the app cannot turn a screen on or off or change its input.
+//
+// While a display is on, it is also asked three questions on its control port (Samsung's MDC, TCP 1515): which
+// input it is on, its software version and its serial number. A display in standby refuses those, so it is not
+// asked. The questions are the fixed list below and nothing else: each is a command code with no data, which is how
+// MDC words "tell me". A command that changes anything carries data, and nothing here can build one.
 const DISP_ASK_MS = +process.env.VENUE_DISP_ASK_MS || 15000;
+const DISP_MDC_MS = +process.env.VENUE_DISP_MDC_MS || 60000;
+const DISP_MDC_PORT = +process.env.VENUE_DISP_MDC_PORT || 1515;
+const MDC_INPUT = 0x14, MDC_SOFTWARE = 0x0E, MDC_SERIAL = 0x0B;
+const MDC_QUESTIONS = Object.freeze([MDC_INPUT, MDC_SOFTWARE, MDC_SERIAL]);
+const MDC_INPUTS = { 0x14: 'PC', 0x18: 'DVI', 0x20: 'MagicInfo', 0x21: 'HDMI 1', 0x22: 'HDMI 1', 0x23: 'HDMI 2', 0x24: 'HDMI 2', 0x25: 'DisplayPort', 0x26: 'DisplayPort 2', 0x31: 'HDMI 3', 0x32: 'HDMI 3', 0x33: 'HDMI 4', 0x34: 'HDMI 4', 0x55: 'HDBaseT', 0x60: 'MagicInfo', 0x61: 'Screen mirroring', 0x62: 'Internal or USB', 0x63: 'URL launcher', 0x65: 'Web browser' };
+// The one packet this app ever sends to a display: header, question, display id 0, no data, checksum
+const mdcQuestion = code => { if (!MDC_QUESTIONS.includes(code)) throw new Error('Not a question this app asks a display.'); return Buffer.from([0xAA, code, 0x00, 0x00, code & 0xFF]); };
+const mdcText = b => b.toString('latin1').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 40);
+// Asks each question in turn on one connection and gives back what was answered, by question code
+function mdcAsk(ip, ms) {
+  return new Promise(resolve => {
+    const got = {};
+    let buf = Buffer.alloc(0), i = -1, wait = null, done = false;
+    const sock = net.connect({ host: String(ip).split(':')[0], port: DISP_MDC_PORT });
+    const finish = () => { if (done) return; done = true; clearTimeout(wait); clearTimeout(all); sock.destroy(); resolve(got); };
+    const all = setTimeout(finish, ms);
+    const next = () => { clearTimeout(wait); if (++i >= MDC_QUESTIONS.length) return finish(); sock.write(mdcQuestion(MDC_QUESTIONS[i])); wait = setTimeout(next, 2500); };
+    sock.on('connect', next);
+    sock.on('data', d => {
+      buf = Buffer.concat([buf, d]).slice(-600);
+      for (;;) {
+        const at = buf.indexOf(0xAA);
+        if (at < 0) { buf = Buffer.alloc(0); return; }
+        if (buf.length < at + 4) return;
+        const size = buf[at + 3] + 5;
+        if (buf.length < at + size) return;
+        const p = buf.slice(at, at + size);
+        buf = buf.slice(at + size);
+        // An answer is AA FF id length, then 'A' or 'N', the question it answers, and the data
+        if (p[1] !== 0xFF || p.length < 7) continue;
+        if (p[4] === 0x41) got[p[5]] = p.slice(6, p.length - 1);
+        if (i >= 0 && p[5] === MDC_QUESTIONS[i]) next();
+      }
+    });
+    sock.on('error', finish);
+    sock.on('close', finish);
+  });
+}
 function dispAsk(ip, ms) {
   return new Promise(resolve => {
     const at = String(ip).split(':');
@@ -465,9 +507,10 @@ function dispRead(body) {
   return { model: encText(d.modelName) || encText(d.model), unit: name && !/^samsung\b.*\bseries$/i.test(name.trim()) ? name.trim() : '', power: power === 'on' || power === 'standby' ? power : null };
 }
 async function probeDisp(ip, ms) { const r = dispRead(await dispAsk(ip, ms)); return { ip, model: r && (r.model || 'Samsung display'), name: r ? r.unit : null, isDisp: !!r }; }
-function display(ip, onChange) {
-  const st = { model: null, unit: '', power: null, up: false };
-  let closed = false, timer = null, last = '';
+function display(ip, onChange, kept, keep) {
+  // The software version is only readable while the display is on, so the last one read is kept, with when
+  const st = { model: null, unit: '', power: null, up: false, input: null, sw: (kept && kept.sw) || '', swAt: (kept && kept.swAt) || '', serial: '' };
+  let closed = false, timer = null, last = '', mdcAt = 0;
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearTimeout(timer); } });
   async function ask() {
     if (closed) return;
@@ -475,6 +518,16 @@ function display(ip, onChange) {
     if (closed) return;
     if (r) { st.up = true; st.model = r.model || st.model; st.unit = r.unit; st.power = r.power; }
     else { st.up = false; st.power = null; }
+    if (st.power !== 'on') st.input = null;
+    else if (Date.now() - mdcAt >= DISP_MDC_MS) {
+      mdcAt = Date.now();
+      const a = await mdcAsk(ip, 9000);
+      if (closed) return;
+      const inp = a[MDC_INPUT], sw = a[MDC_SOFTWARE] ? mdcText(a[MDC_SOFTWARE]) : '', ser = a[MDC_SERIAL] ? mdcText(a[MDC_SERIAL]) : '';
+      st.input = inp && inp.length ? (MDC_INPUTS[inp[0]] || 'input ' + inp[0].toString(16)) : null;
+      if (ser) st.serial = ser;
+      if (sw) { const fresh = sw !== st.sw || !st.swAt; st.sw = sw; if (fresh) { st.swAt = new Date().toISOString(); if (keep) keep(); } }
+    }
     const now = JSON.stringify(st);
     if (now !== last) { last = now; onChange(); }
     timer = setTimeout(ask, DISP_ASK_MS);
@@ -1056,7 +1109,7 @@ function push() {
   // Device addresses only go to engineers. Everyone else gets the same state without them.
   const taken = '{"taken":"' + new Date().toISOString() + '",';
   lastJson = taken + body.slice(1);
-  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), encs: data.encs.map(({ ip, ...e }) => e), disps: data.disps.map(({ ip, ...d }) => d), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
+  lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), encs: data.encs.map(({ ip, ...e }) => e), disps: data.disps.map(({ ip, serial, ...d }) => d), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
   for (const [res, eng] of clients) res.write('data: ' + (eng ? lastJson : lastPublic) + '\n\n');
 }
 
@@ -1071,8 +1124,9 @@ let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, fe
 const saveMons = () => { venue.mons = mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds })); };
 // Streaming encoders. feed is the router output cabled to the encoder's input, counted from 0, or null
 let encs = (venue.encs || []).map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: Number.isInteger(e.feed) && e.feed >= 0 ? e.feed : null, st: streamEncoder(e.ip, changed) }));
-let disps = (venue.disps || []).map(d => ({ id: d.id, place: d.place || '', name: d.name || '', ip: d.ip, from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: display(d.ip, changed) }));
-const saveDisps = () => { venue.disps = disps.map(d => ({ id: d.id, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed })); };
+let disps = (venue.disps || []).map(d => ({ id: d.id, place: d.place || '', name: d.name || '', ip: d.ip, from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: display(d.ip, changed, { sw: typeof d.sw === 'string' ? d.sw.slice(0, 40) : '', swAt: typeof d.swAt === 'string' ? d.swAt.slice(0, 30) : '' }, () => keepDisps()) }));
+const saveDisps = () => { venue.disps = disps.map(d => ({ id: d.id, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, sw: d.st.sw || '', swAt: d.st.swAt || '' })); };
+const keepDisps = () => { saveDisps(); saveVenue(); };
 const saveEncs = () => { venue.encs = encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed === undefined ? null : e.feed })); };
 // feed is the router output cabled to an encoder's input, counted from 0, or null
 let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, feed: Number.isInteger(n.feed) && n.feed >= 0 ? n.feed : null, st: magewell(n.ip, changed) }));
@@ -1288,7 +1342,7 @@ async function deviceChange(body) {
       const d = await probeDisp(ip, 3000);
       if (!d.isDisp) throw new Error('No Samsung display answered at that address.');
       let n = 1; while (disps.some(x => x.id === 'disp-' + n)) n++;
-      disps.push({ id: 'disp-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: display(ip, changed) });
+      disps.push({ id: 'disp-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: display(ip, changed, null, () => keepDisps()) });
       saveDisps(); saveVenue(); lastBody = ''; changed();
       return;
     }

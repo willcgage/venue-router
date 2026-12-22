@@ -840,3 +840,39 @@ test('a Samsung display reports its name and whether it is on, and nothing but a
   assert.equal((await app.post('/devices', { action: 'remove', id: 'disp-1' })).status < 300, true);
   assert.deepEqual(app.file('venue.json').disps, []);
 });
+
+test('a display that is on is asked its input, software and serial number, and only ever asked', async t => {
+  const tv = { power: 'standby', packets: [] };
+  const web = require('node:http').createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ device: { type: 'Samsung SmartTV', name: 'DISP-A', modelName: 'QB00X', PowerState: tv.power } })); });
+  await new Promise(r => web.listen(0, '127.0.0.1', r));
+  // The control port: answers the way a display does, and keeps every packet it is sent
+  const reply = (cmd, data) => { const body = [0xFF, 0x00, data.length + 2, 0x41, cmd, ...data]; return Buffer.from([0xAA, ...body, body.reduce((a, b) => a + b, 0) & 0xFF]); };
+  const answers = { 0x14: [0x31], 0x0E: [...Buffer.from('S-TEST-1100.8')], 0x0B: [...Buffer.from('SERIAL12345'), 0, 0] };
+  t.after(() => web.close());
+  const ctl = require('node:net').createServer(c => { c.on('error', () => {}); let b = Buffer.alloc(0); c.on('data', d => { b = Buffer.concat([b, d]); while (b.length >= 5 && b.length >= b[3] + 5) { const p = b.slice(0, b[3] + 5); b = b.slice(p.length); tv.packets.push([...p]); if (answers[p[1]]) c.write(reply(p[1], answers[p[1]])); } }); });
+  await new Promise(r => ctl.listen(0, '127.0.0.1', r));
+  const app = await startApp({ disps: [{ id: 'disp-1', place: 'Lobby', name: '', ip: '127.0.0.1:' + web.address().port, from: null, feed: null }], env: { VENUE_DISP_ASK_MS: '150', VENUE_DISP_MDC_MS: '300', VENUE_DISP_MDC_PORT: String(ctl.address().port) } });
+  t.after(async () => { await app.stop(); ctl.close(); });
+  const until = async (what, ok, feed = app.feed) => { for (let i = 0; i < 60; i++) { const f = await feed(); if (ok(f.disps[0])) return f; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
+  // In standby a display refuses these questions, so it is not asked at all
+  await until('the display never reported', d => d.up && d.power === 'standby');
+  await new Promise(r => setTimeout(r, 700));
+  assert.equal(tv.packets.length, 0);
+  tv.power = 'on';
+  const f = await until('the answers never showed', d => d.input === 'HDMI 3' && d.sw === 'S-TEST-1100.8');
+  assert.match(f.disps[0].swAt, /^\d{4}-\d\d-\d\dT/);
+  // The version is written down so that it is still known when the display is next in standby
+  assert.equal(app.file('venue.json').disps[0].sw, 'S-TEST-1100.8');
+  tv.power = 'standby';
+  const off = await until('standby never showed', d => d.power === 'standby' && d.input === null);
+  assert.equal(off.disps[0].sw, 'S-TEST-1100.8');
+  // Every packet ever sent was one of the three questions, each with no data: nothing that could change a display
+  assert.ok(tv.packets.length >= 3);
+  for (const p of tv.packets) { assert.equal(p.length, 5); assert.deepEqual([p[0], p[2], p[3]], [0xAA, 0, 0]); assert.ok([0x14, 0x0E, 0x0B].includes(p[1])); assert.equal(p[4], p[1]); }
+  // The serial number is not passed to a screen that has not signed in
+  tv.power = 'on';
+  await until('the serial number never showed', x => x.serial === 'SERIAL12345');
+  const pin = await app.post('/auth/pin', { pin: '482915' });
+  assert.equal((await app.feed(pin.cookie)).disps[0].serial, 'SERIAL12345');
+  assert.equal('serial' in (await app.feed()).disps[0], false);
+});

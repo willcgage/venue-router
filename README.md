@@ -273,7 +273,7 @@ The computer must be able to reach these ports on your devices:
 | Teranex converter | TCP 9800 |
 | SmartView monitor | TCP 9992 |
 | Streaming Encoder | HTTP, port 80 |
-| Samsung display | HTTP, port 8001 |
+| Samsung display | HTTP, port 8001, and TCP 1515 while it is on |
 | Magewell NDI converter | TCP 80 |
 
 ### 2. Download it
@@ -765,7 +765,11 @@ A Samsung commercial display added on the Devices page is asked one thing every 
 
 A display does not say what is plugged into it, so that is recorded once on the Devices page: a decoder on the network, or a router output. A path then ends at the screen, as in "Lobby left, in standby", which explains a dark screen at a glance. A display that was never named reports only its family name; type a name on the Devices page, which is kept in this app and not sent to the display.
 
-Nothing is sent to a display's control port. The app cannot turn a screen on or off, and it does not read which input the screen is on.
+While a display is on, it is also asked three questions on its control port (Samsung's MDC, TCP 1515), once a minute: which input it is showing, its software version and its serial number. A display in standby refuses those, so it is not asked; the software version last read is kept, with the day it was read. The Devices page then reads "On, HDMI 3", and "Worth a look" says when displays of one model are on different software. The serial number is shown only to a signed-in engineer.
+
+Those three questions are all the app can send. Each is a command code with no data, which is how the protocol words a question; a command that changes a display carries data, and the server has no code that builds one. So the app cannot turn a screen on or off, change its input or its settings, or update it. A display updates its own software, from its Support menu.
+
+The control port answers only if "Remote Management" is allowed in the display's Security menu and "Secured Protocol" is off. With Secured Protocol on, the display still shows as on or in standby, but its input and software version stay blank. If the display is set to show a message when it is controlled this way ("MDC Message" in its menu), turn that off to keep the screen clear.
 
 ### Streaming encoders
 
@@ -892,7 +896,7 @@ Created on each computer and not tracked: `venue.json`, `spaces.json`, `prefs.js
 - **Renaming** uses the same Videohub connection as reading: the app sends an `INPUT LABELS` or `OUTPUT LABELS` block, waits for the router to acknowledge it, and then relies on the router's own report of its labels.
 - **Converter state** comes from the Teranex Ethernet Protocol on TCP 9800, listen only.
 - **Monitor state** comes from the SmartView Ethernet Protocol on TCP 9992, listen only.
-- **Display state** comes from the description a Samsung display gives at port 8001, one read-only request.
+- **Display state** comes from the description a Samsung display gives at port 8001, one read-only request, and from three read-only MDC questions on TCP 1515 while it is on.
 - **Streaming encoder state** comes from the Streaming Encoder Control REST API, two read-only questions.
 - **Mix state** (what is on each M/E, and which keys are on air) comes from the ATEM's own protocol through the [atem-connection](https://www.npmjs.com/package/atem-connection) library.
 

@@ -1,5 +1,19 @@
 [
   {
+    "version": "1.22.0",
+    "date": "2026-12-21",
+    "summary": "Samsung displays now say which input they are on and which software version they run.",
+    "changes": [
+      "A display that is on shows its input, as in \"On, HDMI 3\", on the Devices page, on the map and under its decoder.",
+      "Each display shows its software version on the Devices page, with the day it was read. It is read while the display is on and kept, so a display in standby still shows the last one seen.",
+      "\"Worth a look\" says when displays of the same model are on different software versions.",
+      "A signed-in Engineer sees each display's serial number under Edit.",
+      "The app only asks a display three fixed questions. It cannot turn a screen on or off, change its input or settings, or update it. A display updates itself from its own Support menu.",
+      "If a display shows a message on screen when it is asked, turn off \"MDC Message\" in the display's menu.",
+      "A \"Worth a look\" line that leads to the Devices page now has a button reading \"Open Devices\". It used to read \"Open Ports\"."
+    ]
+  },
+  {
     "version": "1.21.0",
     "date": "2026-12-21",
     "summary": "Samsung displays: a path can now end at the screen itself, with whether it is on.",

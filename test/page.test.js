@@ -1330,3 +1330,20 @@ test('a display is the end of a path: after its decoder, or on a router output o
   const rows = plain(p.devRows()).filter(r => r.role === 'Display');
   assert.deepEqual(rows.map(r => r.conn), ['Plugged into DEC-A', 'Router out 10', 'What feeds it is not set']);
 });
+
+test('a display that is on says its input, and displays of one model on different software are pointed out', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  const d = (id, sw, extra) => Object.assign({ id, place: 'Hall', name: id.toUpperCase(), unit: '', model: 'QB00X', from: null, feed: null, power: 'standby', up: true, input: null, sw, swAt: sw ? '2030-01-05T10:00:00.000Z' : '' }, extra);
+  snap.disps = [d('a', 'S-1100.8', { power: 'on', input: 'HDMI 3' }), d('b', 'S-1100.8'), d('c', 'S-1000.2'), d('e', ''), d('g', 'S-9', { model: 'QB11Y' })];
+  const p = loadPage(snap);
+  assert.equal(plain(p.dispState(snap.disps[0])).text, 'On, HDMI 3');
+  assert.equal(p.dispWords(snap.disps[0]), 'A, on, HDMI 3');
+  assert.equal(p.dispWords(snap.disps[1]), 'B, in standby');
+  assert.match(p.dispSwText(snap.disps[1]), /^S-1100\.8, read /);
+  assert.match(p.dispSwText(snap.disps[3]), /^Not read yet/);
+  // One line for the model with two versions, the commoner first; a model all on one version is not mentioned
+  const mixed = plain(p.dispSwMixed());
+  assert.deepEqual(mixed.map(x => x.text), ['Samsung QB00X displays are on different software: S-1100.8 (2), S-1000.2 (1).']);
+  assert.deepEqual(mixed[0].odd, ['C']);
+  assert.ok(plain(p.findings()).map(x => x.t).includes(mixed[0].text));
+});
