@@ -876,3 +876,176 @@ test('a display that is on is asked its input, software and serial number, and o
   assert.equal((await app.feed(pin.cookie)).disps[0].serial, 'SERIAL12345');
   assert.equal('serial' in (await app.feed()).disps[0], false);
 });
+
+test('a screen that is not on the network can be recorded, tied to what feeds it, and is never asked anything', async t => {
+  const app = await startApp();
+  t.after(() => app.stop());
+  const post = b => app.post('/devices', b);
+  assert.equal((await post({ action: 'screen-add', kind: 'led', name: '', place: 'Stage' })).status >= 400, true, 'it needs a name');
+  assert.equal((await post({ action: 'screen-add', kind: 'led', name: 'Stage wall', place: '' })).status >= 400, true, 'it needs a place');
+  assert.equal((await post({ action: 'screen-add', kind: 'hologram', name: 'Stage wall', place: 'Stage' })).status >= 400, true, 'it needs a kind the app knows');
+  assert.equal((await post({ action: 'screen-add', kind: 'led', name: 'Stage wall', place: 'Stage' })).status < 300, true);
+  let d = app.file('venue.json').disps[0];
+  assert.deepEqual([d.id, d.kind, d.name, d.place, d.ip], ['disp-1', 'led', 'Stage wall', 'Stage', '']);
+  let f;
+  for (let i = 0; i < 30 && !f; i++) { f = (await app.feed()).disps[0]; if (!f) await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual([f.kind, f.up, f.power], ['led', null, null]);
+  assert.equal((await post({ action: 'disp-src', id: 'disp-1', src: 'out:3' })).status < 300, true);
+  assert.equal((await post({ action: 'disp-kind', id: 'disp-1', kind: 'projector' })).status < 300, true);
+  assert.equal((await post({ action: 'disp-name', id: 'disp-1', name: '' })).status >= 400, true, 'its name is all it has, so it cannot be emptied');
+  d = app.file('venue.json').disps[0];
+  assert.deepEqual([d.kind, d.feed, d.name], ['projector', 3, 'Stage wall']);
+  // A second one can be added: having no address is not taken for the same device
+  assert.equal((await post({ action: 'screen-add', kind: 'tv', name: 'Green room TV', place: 'Green room' })).status < 300, true);
+  assert.equal(app.file('venue.json').disps.length, 2);
+  assert.equal(app.log().includes('Display Stage wall'), false, 'nothing is logged as answering or not');
+});
+
+test('a screen is changed on the router only where an Engineer has turned that on, and only as far as they allowed', async t => {
+  const app = await startApp();
+  t.after(() => app.stop());
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const routed = () => app.rtr.state.writes.filter(w => w === 'VIDEO OUTPUT ROUTING').length;
+  const before = app.rtr.state.route.slice();
+  const go = (b, o) => app.post('/route', Object.assign({ space: 'lobby' }, b), o);
+  // Nothing is turned on, so nothing is sent
+  let r = await go({ out: 6, src: 9 });
+  assert.equal(r.status, 403);
+  assert.match(r.text, /not turned on/);
+  // The Engineer turns it on for the Lobby, with two sources. Output 3 is one of the outputs that feed the switcher.
+  const space = { id: 'lobby', name: 'Lobby', dests: [6, 7, 8, 2], confirm: false, hidden: false, modes: [], live: true, sources: [9, 10, 9] };
+  assert.equal((await app.post('/spaces', [space])).status, 204);
+  assert.deepEqual(app.file('spaces.json')[0].sources, [9, 10]);
+  assert.match((await go({ out: 12, src: 9 })).text, /not in this space/);
+  assert.match((await go({ out: 6, src: 11 })).text, /not one an Engineer has allowed/);
+  assert.match((await go({ out: 2, src: 9 })).text, /feeds the switcher/);
+  assert.equal((await go({ out: '6', src: 9 })).status, 403);
+  app.rtr.send('VIDEO OUTPUT LOCKS:\n7 L\n\n');
+  await sleep(150);
+  assert.equal((await go({ out: 7, src: 9 })).status, 423);
+  assert.equal(routed(), 0, 'every refusal happened before anything was sent');
+  // The one allowed change goes through, and only that output moves
+  assert.equal((await go({ out: 6, src: 9 })).status, 204);
+  assert.equal(app.rtr.state.route[6], 9);
+  assert.deepEqual(app.rtr.state.route.filter((v, i) => i !== 6), before.filter((v, i) => i !== 6));
+  for (let i = 0; i < 30 && (await app.feed()).rtr.route[6] !== 9; i++) await sleep(100);
+  assert.equal((await app.feed()).rtr.route[6], 9);
+  assert.match(app.log(), /Live change in "Lobby": router output 7 went from input \d+ to input 10/);
+  // A router that says no is reported, not hidden
+  app.rtr.state.refuseRoutes = true;
+  r = await go({ out: 6, src: 10 });
+  assert.equal(r.status, 502);
+  assert.match(r.text, /refused/);
+  app.rtr.state.refuseRoutes = false;
+
+  // A team: a PIN that opens some spaces. Once a team has the space, only that team or an Engineer changes it.
+  const digits = () => String(1000 + Math.floor(Math.random() * 9000));
+  const engPin = digits();
+  const eng = (await app.post('/auth/pin', { pin: engPin })).cookie;
+  let pin = digits(); while (pin === engPin) pin = digits();
+  let other = digits(); while (other === engPin || other === pin) other = digits();
+  const team = (b, o) => app.post('/teams', b, o === undefined ? { cookie: eng } : o);
+  assert.equal((await team({ action: 'add', name: 'Kids team', pin, spaces: ['lobby'] }, {})).status, 401, 'only an Engineer makes a team');
+  assert.equal((await team({ action: 'add', name: 'Kids team', pin: '12ab' })).status, 422);
+  assert.match((await team({ action: 'add', name: 'Kids team', pin: engPin })).text, /Engineer PIN/);
+  assert.equal((await team({ action: 'add', name: 'Kids team', pin, spaces: ['lobby', 'no-such-space'] })).status, 204);
+  assert.match((await team({ action: 'add', name: 'Another', pin })).text, /already uses that PIN/);
+  assert.equal((await team({ action: 'add', name: 'Another', pin: other, spaces: [] })).status, 204);
+  const kept = app.file('teams.json');
+  assert.deepEqual(kept.map(x => [x.id, x.name, x.spaces]), [['team-1', 'Kids team', ['lobby']], ['team-2', 'Another', []]]);
+  assert.equal(JSON.stringify(kept).includes('"' + pin + '"'), false, 'only a hash is kept');
+  for (let n = 0; n < 30 && !((await app.feed()).teams || []).length; n++) await sleep(100);
+  const pub = await app.feed();
+  assert.deepEqual(pub.teams, [{ id: 'team-1', name: 'Kids team', spaces: ['lobby'], fixed: 0 }, { id: 'team-2', name: 'Another', spaces: [], fixed: 0 }]);
+  assert.equal(/hash|salt/.test(JSON.stringify(pub)), false);
+  // Nobody without the team gets through any more, and a team that does not have the space does not either
+  const sent = routed();
+  assert.match((await go({ out: 6, src: 10 })).text, /team PIN/);
+  const wrong = JSON.parse((await app.post('/team/enter', { pin: other })).text);
+  assert.equal(wrong.name, 'Another');
+  assert.match((await go({ out: 6, src: 10, team: wrong.id, token: wrong.token })).text, /team PIN/);
+  assert.match((await go({ out: 6, src: 10, team: 'team-1', token: wrong.token })).text, /team PIN/);
+  assert.equal(routed(), sent);
+  // The right PIN gives the device a token, and that changes the screen
+  let bad = digits(); while ([engPin, pin, other].includes(bad)) bad = digits();
+  assert.equal((await app.post('/team/enter', { pin: bad })).status, 403);
+  const mine = JSON.parse((await app.post('/team/enter', { pin })).text);
+  assert.deepEqual([mine.id, mine.name, /^[0-9a-f]{48}$/.test(mine.token)], ['team-1', 'Kids team', true]);
+  assert.equal((await go({ out: 6, src: 10, team: mine.id, token: mine.token })).status, 204);
+  assert.equal(app.rtr.state.route[6], 10);
+  assert.match(app.log(), /by the team "Kids team"/);
+  // A signed-in Engineer is not asked
+  assert.equal((await go({ out: 8, src: 9 }, { cookie: eng })).status, 204);
+  // Changing the team's PIN stops every device that was set with the old one
+  let next = digits(); while ([engPin, pin, other].includes(next)) next = digits();
+  assert.equal((await team({ action: 'pin', id: 'team-1', pin: next })).status, 204);
+  assert.match((await go({ out: 6, src: 9, team: mine.id, token: mine.token })).text, /team PIN/);
+  // Five wrong tries pause team PIN entry, even for a right PIN
+  for (let n = 0; n < 5; n++) await app.post('/team/enter', { pin: bad });
+  assert.equal((await app.post('/team/enter', { pin: next })).status, 429);
+  // Deleting the space takes it out of the team; removing the team removes it
+  assert.equal((await app.post('/spaces', [], { cookie: eng })).status, 204);
+  assert.deepEqual(app.file('teams.json').map(x => x.spaces), [[], []]);
+  assert.equal((await team({ action: 'remove', id: 'team-1' })).status, 204);
+  assert.deepEqual(app.file('teams.json').map(x => x.id), ['team-2']);
+});
+
+test('a device that used a PIN and is left alone locks again, unless an Engineer made it a fixed device', async t => {
+  const app = await startApp({ env: { VENUE_IDLE_ENG_MS: '500', VENUE_IDLE_TEAM_MS: '500' } });
+  t.after(() => app.stop());
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const digits = () => String(1000 + Math.floor(Math.random() * 9000));
+  const engPin = digits();
+  let pin = digits(); while (pin === engPin) pin = digits();
+  const login = async () => (await app.post('/auth/login', { pin: engPin })).cookie;
+  let eng = (await app.post('/auth/pin', { pin: engPin })).cookie;
+  const space = { id: 'lobby', name: 'Lobby', dests: [6, 7, 8], confirm: false, hidden: false, modes: [], live: true, sources: [9, 10] };
+  assert.equal((await app.post('/spaces', [space], { cookie: eng })).status, 204);
+  assert.equal((await app.post('/teams', { action: 'add', name: 'Kids team', pin, spaces: ['lobby'] }, { cookie: eng })).status, 204);
+
+  // Engineer: use keeps the sign-in alive, the open feed does not, and an idle one is refused and gets the public feed
+  for (let i = 0; i < 4; i++) { await sleep(200); assert.equal((await app.post('/auth/touch', {}, { cookie: eng })).status, 204); }
+  assert.ok((await app.feed(eng)).addr.rtr, 'a signed-in Engineer is sent addresses');
+  await sleep(700);
+  assert.equal((await app.feed(eng)).addr.rtr, undefined, 'a locked one is sent the public feed');
+  assert.equal((await app.post('/auth/touch', {}, { cookie: eng })).status, 401);
+  assert.equal((await app.post('/spaces', [space], { cookie: eng })).status, 401);
+
+  // A team device: the same, and a locked one cannot change a screen
+  const enter = async () => JSON.parse((await app.post('/team/enter', { pin })).text);
+  const touch = d => app.post('/team/touch', { team: d.id, token: d.token });
+  let dev = await enter();
+  assert.deepEqual(JSON.parse((await touch(dev)).text), { stay: false });
+  await sleep(700);
+  assert.equal((await touch(dev)).status, 403);
+  const r = await app.post('/route', { space: 'lobby', out: 6, src: 9, team: dev.id, token: dev.token });
+  assert.match(r.text, /team PIN/);
+  assert.equal(app.rtr.state.writes.includes('VIDEO OUTPUT ROUTING'), false);
+
+  // Leaving locks at once
+  dev = await enter();
+  assert.equal((await app.post('/team/leave', { team: dev.id, token: dev.token })).status, 200);
+  assert.equal((await touch(dev)).status, 403);
+
+  // A fixed device needs the Engineer PIN, typed on that device, and then does not lock
+  dev = await enter();
+  let bad = digits(); while (bad === engPin) bad = digits();
+  assert.equal((await app.post('/team/stay', { team: dev.id, token: dev.token, pin: bad })).status, 403);
+  assert.deepEqual(JSON.parse((await app.post('/team/stay', { team: dev.id, token: dev.token, pin: engPin })).text), { stay: true });
+  await sleep(700);
+  assert.deepEqual(JSON.parse((await touch(dev)).text), { stay: true });
+  const kept = app.file('team-devices.json');
+  assert.equal(kept.length, 1);
+  assert.equal(JSON.stringify(kept).includes(dev.token), false, 'only a hash of the token is kept');
+  for (let i = 0; i < 30 && (await app.feed()).teams[0].fixed !== 1; i++) await sleep(100);
+  assert.equal((await app.feed()).teams[0].fixed, 1);
+  assert.equal((await app.post('/route', { space: 'lobby', out: 6, src: 9, team: dev.id, token: dev.token })).status, 204);
+  // The Engineer can lock every device of a team, fixed ones included
+  eng = await login();
+  assert.equal((await app.post('/teams', { action: 'lock', id: 'team-1' }, { cookie: eng })).status, 204);
+  assert.equal((await touch(dev)).status, 403);
+  assert.deepEqual(app.file('team-devices.json'), []);
+  // The idle times are the Engineer's to set, from a short list
+  assert.equal((await app.post('/prefs', { idleEng: 60, idleTeam: 7 }, { cookie: eng })).status, 204);
+  assert.deepEqual([app.file('prefs.json').idleEng, app.file('prefs.json').idleTeam], [60, 30]);
+});

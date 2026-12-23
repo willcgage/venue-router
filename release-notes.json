@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.23.0",
+    "date": "2026-12-22",
+    "summary": "Everything a person looks at is now a screen, and an Engineer can let teams change what a screen shows.",
+    "changes": [
+      "A display, TV, LED wall, projector or monitor is now a \"screen\". Pick the kind on the Devices page.",
+      "A screen that is not on the network can be added by hand on the Devices page and tied to a router output. It shows as \"Not watched\".",
+      "The System map's \"Room screens\" view now lists every screen, including ones that are in no Space. Each box names the device and whether it is on.",
+      "The Engineer Overview has a new card, \"Screens not in a space\".",
+      "New, and off until an Engineer turns it on: volunteers can change what a screen shows on the real router. On the Spaces page, turn it on for a Space and tick the sources that Space may use.",
+      "Only the router is changed. An output that feeds the switcher, a recorder, an encoder or a converter cannot be changed this way, and neither can a locked output. Every change is written to the log.",
+      "New: Teams, on the Spaces page. A team has a name, a PIN of 4 to 8 digits and a list of Spaces. A device where the team PIN is entered shows only that team's Spaces.",
+      "A Space that is in no team can be changed by anyone on the network once live changes are turned on for it. The Spaces page warns when that is so.",
+      "A device that used a PIN now locks again when left alone: the Engineer view after 15 minutes and a team device after 30. Both times can be changed on the Spaces page.",
+      "For a tablet that stays in a room, choose \"Keep this device unlocked\" on it and enter the Engineer PIN there. \"Lock every device set to this team\" on the Spaces page undoes that for all of a team's devices.",
+      "Before the first real use, try one change outside a service. If the router waits for a Take button, a change sent over the network may not go through."
+    ]
+  },
+  {
     "version": "1.22.0",
     "date": "2026-12-21",
     "summary": "Samsung displays now say which input they are on and which software version they run.",

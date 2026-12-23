@@ -566,7 +566,7 @@ test('an encoder with no router output set is found by its name on a router outp
   assert.match(p.ndiLines(n[2])[1], /not set, and no one router output is labelled with its name/);
 });
 
-test('an encoder is a pass-through, and the decoders showing it are the displays', () => {
+test('an encoder is a pass-through, and the decoders showing it are listed as decoders', () => {
   const snap = fixture.snapshot();
   snap.rtr.outL[12] = 'TX 1';
   const ndis = [
@@ -590,21 +590,21 @@ test('an encoder is a pass-through, and the decoders showing it are the displays
     { id: 'ndi-5', name: 'DEC-C', place: 'Gym', up: false, picture: '"LAPTOP (Slides)"', known: false, via: '', out: null },
     { id: 'ndi-3', name: 'DEC-B', place: 'Office', up: true, picture, known: true, via: 'ENC-A', out: 12 },
   ]);
-  assert.match(p.ndiDisplaysHtml(false), /Displays on the network/);
+  assert.match(p.ndiDisplaysHtml(false), /Decoders on the network/);
   assert.match(p.ndiDisplaysHtml(true), /Screens on the network/);
 
   // The port list calls the output what it is
-  assert.equal(row(p.portRows('rtr', 'out'), 13).auto, 'ENC-A, an NDI encoder, shown on 2 displays');
+  assert.equal(row(p.portRows('rtr', 'out'), 13).auto, 'ENC-A, an NDI encoder, shown on 2 decoders');
   // A signal path does not end at the encoder: it carries on to the displays
   const two = plain(p.chainBoxes(p.trace(12), { d: 12 })).slice(-2);
-  assert.deepEqual(two.map(b => [b.kind, b.tag, b.title]), [['dev', 'Rack · NDI encoder', 'ENC-A'], ['end', 'On the network', '2 displays']]);
+  assert.deepEqual(two.map(b => [b.kind, b.tag, b.title]), [['dev', 'Rack · NDI encoder', 'ENC-A'], ['end', 'On the network', '2 decoders']]);
   assert.deepEqual(two[1].lines, ['DEC-B · Office', 'Atrium left · Atrium']);
   const none = plain(p.chainBoxes(p.trace(13), { d: 13 })).slice(-1)[0];
-  assert.deepEqual([none.title, none.lines], ['No display', ['No decoder is showing this encoder']]);
+  assert.deepEqual([none.title, none.lines], ['No decoder', ['No decoder is showing this encoder']]);
   // An ordinary screen is still a screen
   assert.match(plain(p.chainBoxes(p.trace(6), { d: 6 })).slice(-1)[0].tag, /Screen$/);
   assert.equal(p.ndiUnder(6, false), '');
-  assert.match(p.ndiUnder(12, false), /shown on 2 displays/);
+  assert.match(p.ndiUnder(12, false), /shown on 2 decoders/);
 
   // With no decoders there is nothing to list
   assert.equal(loadPage(fixture.snapshot()).ndiDisplaysHtml(false), '');
@@ -632,7 +632,7 @@ test('both maps run on past an encoder to the displays showing it', () => {
     ['d12:ndi-3', 'DEC-B · Office', 12], ['d12:ndi-4', 'DEC-A · Atrium', 12],
     ['d13', rows[2].label, 13], ['d6', rows[3].label, 6],
   ]);
-  assert.match(rows[2].label, /\(encoder, no display\)$/);
+  assert.match(rows[2].label, /\(encoder, no decoder\)$/);
   assert.doesNotMatch(rows[3].label, /encoder/);
   assert.equal(rows[0].c.r2.key, rows[1].c.r2.key, 'both displays hang off the one router output');
   // The path for one display ends at that display
@@ -642,12 +642,12 @@ test('both maps run on past an encoder to the displays showing it', () => {
   // Whole system: each encoder is a box fed by the router, with its displays one step beyond it
   const m = plain(p.sysModel());
   const enc = m.R.find(b => b.key === 'sys:ndi-1');
-  assert.deepEqual([enc.tag, enc.title, enc.feed, enc.lines], ['Rack · NDI encoder', 'ENC-A', 'Out 13', ['Sends as "TX-01"', 'Carrying ' + picture, 'Shown on 2 displays']]);
+  assert.deepEqual([enc.tag, enc.title, enc.feed, enc.lines], ['Rack · NDI encoder', 'ENC-A', 'Out 13', ['Sends as "TX-01"', 'Carrying ' + picture, 'Shown on 2 decoders']]);
   assert.deepEqual(enc.kids.map(k => [k.key, k.tag, k.title, k.lines]), [
     ['sys:ndi-3', 'Office · Display', 'DEC-B', [picture]], ['sys:ndi-4', 'Atrium · Display', 'DEC-A', [picture]],
   ]);
   const idle = m.R.find(b => b.key === 'sys:ndi-2');
-  assert.deepEqual([idle.feed, idle.kids, idle.lines[2]], ['Out 14', [], 'No display is showing it']);
+  assert.deepEqual([idle.feed, idle.kids, idle.lines[2]], ['Out 14', [], 'No decoder is showing it']);
   // A display showing something else, and a unit that is not signed in, are still drawn
   const other = m.R.find(b => b.key === 'sys:ndi-other');
   assert.deepEqual([other.lines, other.feed, other.kids.map(k => k.title), other.kids[0].lines], [['LAPTOP (Slides)'], null, ['DEC-C'], ['Showing "LAPTOP (Slides)"']]);
@@ -674,6 +674,8 @@ test('an output with no name of its own is called after the monitor it feeds', (
   // Two feeds to one monitor are told apart by its input; one feed needs no more than the monitor's name
   assert.deepEqual([10, 11, 12, 13].map(o => p.outName(o)), ['SCOPE-A · SDI 1', 'SCOPE-A · SDI 2', 'VIEW-B', 'Booth TV']);
   assert.deepEqual(plain(p.mapModel().screens).map(r => r.label), ['SCOPE-A · SDI 1', 'SCOPE-A · SDI 2', 'VIEW-B', 'Booth TV']);
+  // An output with a name of its own keeps it, and the line under it says which monitor is on it
+  assert.deepEqual(plain(p.mapModel().screens).map(r => r.sub || ''), ['', '', '', 'VIEW-C']);
   // What you record as connected still comes first
   const reg = fixture.ports(); reg.rtr.out[10] = { connected: 'Left scope' };
   assert.equal(loadPage({ ...snap, ports: reg }).outName(10), 'Left scope');
@@ -1346,4 +1348,44 @@ test('a display that is on says its input, and displays of one model on differen
   assert.deepEqual(mixed.map(x => x.text), ['Samsung QB00X displays are on different software: S-1100.8 (2), S-1000.2 (1).']);
   assert.deepEqual(mixed[0].odd, ['C']);
   assert.ok(plain(p.findings()).map(x => x.t).includes(mixed[0].text));
+});
+
+test('anything a person looks at is a screen: listed in Room screens without a Space, and named with its device', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  const inSpace = snap.spaces[0].dests[0];
+  const free = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].filter(o => !snap.spaces.some(g => g.dests.includes(o)));
+  snap.mons = [];
+  snap.disps = [
+    { id: 'disp-1', kind: 'display', place: 'Booth', name: 'MV-A', ip: '10.0.0.61', from: null, feed: free[0], power: 'standby', up: true },
+    { id: 'disp-2', kind: 'led', place: 'Stage', name: 'Stage wall', ip: '', from: null, feed: free[1], power: null, up: null },
+    { id: 'disp-3', kind: 'projector', place: 'Hall', name: 'Hall projector', ip: '', from: null, feed: inSpace, power: null, up: null },
+    { id: 'disp-4', kind: 'tv', place: 'Stage', name: 'Stage TV', ip: '', from: null, feed: free[1], power: null, up: null }];
+  const p = loadPage(snap);
+  assert.deepEqual(snap.disps.map(d => p.dispKind(d)), ['Display', 'LED wall', 'Projector', 'TV']);
+  // A screen that is not on the network has no state to report, and is not called "not answering"
+  assert.equal(plain(p.dispState(snap.disps[1])).text, 'Not watched');
+  assert.deepEqual(plain(p.outScreens(free[1])), ['Stage wall', 'Stage TV']);
+  assert.equal(plain(p.findings()).some(f => /Stage wall|Hall projector/.test(f.t)), false);
+  const rows = plain(p.mapModel().screens);
+  const row = o => rows.filter(r => r.d === o)[0];
+  // Not in any Space, and still listed, under the place the screen is in
+  assert.equal(row(free[0]).sub, 'MV-A, in standby');
+  assert.equal(row(free[0]).g, 'Booth');
+  // Two screens on one output are both named
+  assert.equal(row(free[1]).sub, 'Stage wall; Stage TV');
+  // One that is in a Space stays in its Space, once, and gains the screen's name
+  assert.equal(rows.filter(r => r.d === inSpace).length, 1);
+  assert.equal(row(inSpace).g, snap.spaces[0].name);
+  assert.equal(row(inSpace).sub, 'Hall projector');
+  // The Overview lists the screens no Space holds, so an Engineer can see what volunteers have not been given
+  assert.deepEqual(plain(p.looseScreens()).map(x => x[0]), [free[0], free[1]].sort((a, b) => a - b));
+  assert.match(p.looseScreensHtml(), /Screens not in a space/);
+  assert.match(p.looseScreensHtml(), /MV-A, in standby/);
+  assert.equal(p.looseScreensHtml().includes('Hall projector'), false);
+  // An output nobody named is called after the screen on it, and the screen is then not named twice
+  const q = loadPage(Object.assign({}, snap, { disps: [Object.assign({}, snap.disps[0], { feed: free[2] })], rtr: Object.assign({}, snap.rtr, { outL: snap.rtr.outL.map((l, o) => o === free[2] ? 'RTR-OUT-' + (o + 1) : l) }) }));
+  assert.equal(q.outName(free[2]), 'MV-A');
+  assert.deepEqual(plain(q.outScreens(free[2])), ['In standby']);
+  const dev = plain(p.devRows()).filter(r => r.id === 'disp-2')[0];
+  assert.deepEqual([dev.role, dev.model, dev.ip, dev.up], ['LED wall', 'Not on the network', '', null]);
 });

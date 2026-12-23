@@ -30,6 +30,14 @@ function startHub({ name, inL, outL, route }) {
         if (state.silent) continue;
         if (head === 'PING') { state.pings++; s.write('ACK\n\n'); continue; }
         state.writes.push(head);
+        if (head === 'VIDEO OUTPUT ROUTING') {
+          const set = lines.slice(1).map(l => l.match(/^(\d+) (\d+)$/)).filter(m => m && +m[1] < state.route.length && +m[2] < state.inL.length);
+          if (!set.length || state.refuseRoutes) { s.write('NAK\n\n'); continue; }
+          set.forEach(m => { state.route[+m[1]] = +m[2]; });
+          s.write('ACK\n\n');
+          for (const c of clients) c.write('VIDEO OUTPUT ROUTING:\n' + set.map(m => m[1] + ' ' + m[2]).join('\n') + '\n\n');
+          continue;
+        }
         const target = head === 'INPUT LABELS' ? state.inL : head === 'OUTPUT LABELS' ? state.outL : null;
         if (!target || lines.length < 2) { s.write('NAK\n\n'); continue; }
         const changed = [];

@@ -51,7 +51,17 @@ function hub(ip, onChange) {
     pingWait = setTimeout(() => { if (pingKnown && sock === s && asked.indexOf('ping') >= 0) { log('Router connection to ' + ip + ' went silent; connecting again.'); s.destroy(); } }, HUB_PING_WAIT_MS);
   }, HUB_PING_MS);
   Object.defineProperty(st, 'stop', { enumerable: false, value: () => { closed = true; clearInterval(ping); clearTimeout(pingWait); if (sock) sock.destroy(); } });
-  // The only thing this app ever changes on a device: new names for ports. list is [{port, to}], counted from 0.
+  // One of the two things this app can change on a router: which input one output shows. It is only ever called
+  // for a screen in a Space where an Engineer has turned live changes on, after every check in liveRoute.
+  Object.defineProperty(st, 'setRoute', { enumerable: false, value: (out, inp) => new Promise((resolve, reject) => {
+    if (!sock || !st.up) return reject(new Error('The router is not answering.'));
+    if (waiting) return reject(new Error('Another change is still being sent. Try again in a moment.'));
+    const t = setTimeout(() => { waiting = null; reject(new Error('The router did not confirm the change.')); }, 5000);
+    waiting = ok => { clearTimeout(t); ok ? resolve() : reject(new Error('The router refused the change.')); };
+    asked.push('route');
+    sock.write('VIDEO OUTPUT ROUTING:\n' + out + ' ' + inp + '\n\n');
+  }) });
+  // The other: new names for ports. list is [{port, to}], counted from 0.
   // The device answers ACK or NAK, then reports the new labels itself, which is what updates st.
   Object.defineProperty(st, 'setLabels', { enumerable: false, value: (dir, list) => new Promise((resolve, reject) => {
     if (!sock || !st.up) return reject(new Error('The router is not answering.'));
@@ -507,6 +517,14 @@ function dispRead(body) {
   return { model: encText(d.modelName) || encText(d.model), unit: name && !/^samsung\b.*\bseries$/i.test(name.trim()) ? name.trim() : '', power: power === 'on' || power === 'standby' ? power : null };
 }
 async function probeDisp(ip, ms) { const r = dispRead(await dispAsk(ip, ms)); return { ip, model: r && (r.model || 'Samsung display'), name: r ? r.unit : null, isDisp: !!r }; }
+// What kind of screen it is. Only a Samsung display is asked anything; the rest are recorded so a path has an end.
+const SCREEN_KINDS = ['display', 'tv', 'led', 'projector', 'monitor', 'other'];
+// A screen with no network connection: nothing is asked, so nothing is known of its state
+function unwatched() {
+  const st = { model: null, unit: '', power: null, up: null, input: null, sw: '', swAt: '', serial: '' };
+  Object.defineProperty(st, 'stop', { enumerable: false, value: () => {} });
+  return st;
+}
 function display(ip, onChange, kept, keep) {
   // The software version is only readable while the display is on, so the last one read is kept, with when
   const st = { model: null, unit: '', power: null, up: false, input: null, sw: (kept && kept.sw) || '', swAt: (kept && kept.swAt) || '', serial: '' };
@@ -752,7 +770,7 @@ function firstTimeSetup() {
     log('Venue Router is not set up yet. Open http://localhost:' + PORT + ' on this computer and enter the router and switcher addresses.');
   });
 }
-function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip), disps.map(d => d.ip)); }
+function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip), disps.filter(d => d.ip).map(d => d.ip)); }
 
 // Floor plan: pin positions live in floor.json, the plan image in floor-image.bin. Both are local files only.
 const FLOOR_FILE = dataFile('floor.json');
@@ -787,7 +805,9 @@ function cleanSpaces(raw) {
       name: String(m.name || '').trim().slice(0, 60) || 'Preset',
       set: (Array.isArray(m.set) ? m.set : []).filter(e => Array.isArray(e) && (e[0] === 'rtr' || e[0] === 'sw') && int(e[1]) && int(e[2])).slice(0, 400).map(e => [e[0], e[1], e[2]]),
     }));
-    return { id: s.id, name, dests, confirm: !!s.confirm, hidden: !!s.hidden, modes };
+    // live: volunteers may change these screens on the real router, and only to the inputs listed in sources
+    const sources = [...new Set((Array.isArray(s.sources) ? s.sources : []).filter(int))].slice(0, 200);
+    return { id: s.id, name, dests, confirm: !!s.confirm, hidden: !!s.hidden, modes, live: !!s.live, sources };
   });
 }
 
@@ -809,6 +829,76 @@ try { prefs = { ...prefs, ...JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')) }; 
 // Engineer PIN. Only a salted hash is kept, in auth.json. Without a PIN, Engineer view is open to anyone.
 const AUTH_FILE = dataFile('auth.json');
 const SESSION_MS = 12 * 60 * 60 * 1000;
+// Teams: a name, a PIN, and the spaces that PIN opens. A volunteer who enters the PIN sees only those spaces and
+// may change them where live changes are on. Only a salted hash of each PIN is kept, in a file of its own, and it
+// is never part of what a page is sent.
+const TEAMS_FILE = dataFile('teams.json');
+let teams = [];
+try {
+  teams = JSON.parse(fs.readFileSync(TEAMS_FILE, 'utf8')).filter(t => t && typeof t.id === 'string' && typeof t.salt === 'string' && typeof t.hash === 'string')
+    .map(t => ({ id: t.id, name: String(t.name || '').slice(0, 40), spaces: (Array.isArray(t.spaces) ? t.spaces : []).filter(x => typeof x === 'string'), salt: t.salt, hash: t.hash }));
+} catch (e) {}
+const saveTeams = () => fs.writeFileSync(TEAMS_FILE, JSON.stringify(teams));
+const sameHex = (x, y) => { const a = Buffer.from(x, 'hex'), b = Buffer.from(y, 'hex'); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+const teamByPin = pin => teams.find(t => sameHex(hashPin(pin, t.salt), t.hash)) || null;
+// A device that entered a team's PIN is given a random token, and the server remembers that device: which team, when
+// it was last used, and whether an Engineer made it a fixed device. The PIN is not kept on the device. A device
+// left alone for the idle time is forgotten, so it has to enter the PIN again; a fixed device is not, and is the
+// only kind written to disk, so a tablet that lives in a room survives a restart. Only a hash of a token is kept.
+const TEAM_DEVICES_FILE = dataFile('team-devices.json');
+const teamDevices = new Map();
+try { for (const d of JSON.parse(fs.readFileSync(TEAM_DEVICES_FILE, 'utf8'))) if (d && /^[0-9a-f]{64}$/.test(d.h) && typeof d.team === 'string') teamDevices.set(d.h, { team: d.team, seen: Date.now(), stay: true }); } catch (e) {}
+const saveTeamDevices = () => fs.writeFileSync(TEAM_DEVICES_FILE, JSON.stringify([...teamDevices].filter(([, d]) => d.stay).map(([h, d]) => ({ h, team: d.team }))));
+const devKey = token => crypto.createHash('sha256').update(token).digest('hex');
+function teamDevice(id, token, touch) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{48}$/.test(token)) return null;
+  const k = devKey(token), d = teamDevices.get(k), t = d && d.team === id ? teams.find(x => x.id === id) : null;
+  if (!t) return null;
+  if (!d.stay && Date.now() - d.seen > teamIdleMs()) { teamDevices.delete(k); return null; }
+  if (touch) d.seen = Date.now();
+  return { t, d, k };
+}
+function newTeamDevice(t) {
+  for (const [k, d] of teamDevices) if (!d.stay && Date.now() - d.seen > teamIdleMs()) teamDevices.delete(k);
+  if (teamDevices.size >= 500) throw refuse(503, 'Too many devices are signed in. Try again later.');
+  const token = crypto.randomBytes(24).toString('hex');
+  teamDevices.set(devKey(token), { team: t.id, seen: Date.now(), stay: false });
+  return token;
+}
+// Every device set to a team has to enter the PIN again: when the PIN changes, the team goes, or an Engineer says so
+function dropTeamDevices(id) { for (const [k, d] of teamDevices) if (d.team === id) teamDevices.delete(k); saveTeamDevices(); }
+let teamFails = 0, teamLockedUntil = 0;
+async function teamChange(b) {
+  const known = (spaces || []).map(s => s.id), pin = String(b.pin || '');
+  const pinFree = except => {
+    if (!/^\d{4,8}$/.test(pin)) throw refuse(422, 'Use 4 to 8 digits.');
+    if (pinMatches(pin)) throw refuse(422, 'That is the Engineer PIN. Choose a different one.');
+    const other = teamByPin(pin);
+    if (other && other !== except) throw refuse(422, 'The team "' + other.name + '" already uses that PIN. Choose a different one.');
+  };
+  const setPin = t => { t.salt = crypto.randomBytes(16).toString('hex'); t.hash = hashPin(pin, t.salt); };
+  const list = v => [...new Set((Array.isArray(v) ? v : []).filter(x => known.includes(x)))];
+  if (b.action === 'add') {
+    const name = String(b.name || '').trim().slice(0, 40);
+    if (!name) throw refuse(422, 'Enter a name for the team.');
+    if (teams.length >= 30) throw refuse(422, 'There are already 30 teams.');
+    pinFree(null);
+    let n = 1; while (teams.some(x => x.id === 'team-' + n)) n++;
+    const t = { id: 'team-' + n, name, spaces: list(b.spaces) };
+    setPin(t); teams.push(t);
+    log('The team "' + name + '" was added.');
+  } else {
+    const t = teams.find(x => x.id === b.id);
+    if (!t) throw refuse(404, 'That team is no longer in the list.');
+    if (b.action === 'remove') { teams = teams.filter(x => x !== t); dropTeamDevices(t.id); log('The team "' + t.name + '" was removed.'); }
+    else if (b.action === 'pin') { pinFree(t); setPin(t); dropTeamDevices(t.id); log('The PIN of the team "' + t.name + '" was changed.'); }
+    else if (b.action === 'lock') { dropTeamDevices(t.id); log('Every device set to the team "' + t.name + '" was locked.'); }
+    else if (b.action === 'spaces') t.spaces = list(b.spaces);
+    else if (b.action === 'name') { const name = String(b.name || '').trim().slice(0, 40); if (!name) throw refuse(422, 'Enter a name for the team.'); t.name = name; }
+    else throw refuse(400, 'Bad request');
+  }
+  saveTeams();
+}
 let authCfg = null;
 try { authCfg = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch (e) {}
 const sessions = new Map();
@@ -819,11 +909,17 @@ function pinMatches(pin) {
   const a = Buffer.from(hashPin(pin, authCfg.salt), 'hex'), b = Buffer.from(authCfg.hash, 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+// How long a device may sit unused after a PIN before it locks again, in minutes: set by the Engineer.
+const IDLE_CHOICES = [5, 15, 30, 60, 240];
+const idleMs = (key, dflt, env) => +process.env[env] || (IDLE_CHOICES.includes(prefs[key]) ? prefs[key] : dflt) * 60000;
+const engIdleMs = () => idleMs('idleEng', 15, 'VENUE_IDLE_ENG_MS'), teamIdleMs = () => idleMs('idleTeam', 30, 'VENUE_IDLE_TEAM_MS');
+// A sign-in ends after twelve hours, or sooner when the device has done nothing for the idle time. Only something a
+// person does counts as use: a POST. The live feed a page holds open does not, or an abandoned page would never lock.
+const sessionAlive = token => { const s = sessions.get(token); if (!s) return false; if (s.exp < Date.now() || Date.now() - s.seen > engIdleMs()) { sessions.delete(token); return false; } return true; };
 function sessionOf(req) {
   const m = /(?:^|;\s*)vr_eng=([a-f0-9]{48})/.exec(req.headers.cookie || '');
-  if (!m) return null;
-  const exp = sessions.get(m[1]);
-  if (!exp || exp < Date.now()) { sessions.delete(m[1]); return null; }
+  if (!m || !sessionAlive(m[1])) return null;
+  if (req.method === 'POST') sessions.get(m[1]).seen = Date.now();
   return m[1];
 }
 // Until a PIN is set, Engineer view only works from the computer running the server. That makes it safe to open the
@@ -833,7 +929,7 @@ const isLocal = req => { const a = req.socket.remoteAddress || ''; return a === 
 function isEngineer(req) { return authCfg ? !!sessionOf(req) : isLocal(req); }
 function startSession(res) {
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, Date.now() + SESSION_MS);
+  sessions.set(token, { exp: Date.now() + SESSION_MS, seen: Date.now() });
   res.setHeader('Set-Cookie', `vr_eng=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}`);
 }
 const clearCookie = res => res.setHeader('Set-Cookie', 'vr_eng=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
@@ -987,7 +1083,7 @@ async function renameRouterPorts(body) {
   return { done: done.length, failed };
 }
 
-const GUARDED = ['/normal', '/spaces', '/prefs', '/devices', '/floor-image', '/floor-pins', '/ports', '/labels', '/panels', '/magewell-auth'];
+const GUARDED = ['/normal', '/spaces', '/teams', '/prefs', '/devices', '/floor-image', '/floor-pins', '/ports', '/labels', '/panels', '/magewell-auth'];
 
 const clients = new Map();
 let lastBody = '', lastJson = null, lastPublic = null, timer = null;
@@ -1087,19 +1183,19 @@ function push() {
   mons.forEach(m => { ups['Monitor ' + (m.st.name || m.id)] = m.st.up; });
   ndis.forEach(n => { ups['NDI converter ' + (n.name || n.id)] = n.st.up; });
   encs.forEach(e => { ups['Streaming encoder ' + (e.st.name || e.id)] = e.st.up; });
-  disps.forEach(d => { ups['Display ' + (d.name || d.st.unit || d.id)] = d.st.up; });
+  disps.forEach(d => { if (d.ip) ups['Display ' + (d.name || d.st.unit || d.id)] = d.st.up; });
   for (const k of Object.keys(ups)) { if (upSeen[k] !== undefined && upSeen[k] !== ups[k]) log(k + (ups[k] ? ' is answering again.' : ' stopped answering.')); upSeen[k] = ups[k]; }
   const strip = ({ up, ...rest }) => rest;
   const data = { version: VERSION, rtr: strip(rtr), sw: { ...strip(sw), mix }, conn: { rtr: rtr.up, sw: sw.up, mix: mixUp }, normal, pin: !!authCfg,
     places: venue.places, links: venue.links, roomLinks: venue.roomLinks, addr: { rtr: core.router, sw: core.switcher },
     ties: venue.ties || null, common: venue.common || null, names: venue.niceNames || null,
     floor: { pins: floor.pins, hasImage: !!floor.imageType, v: floor.v },
-    spaces, prefs, ports, panels, renames: labelHistory.slice(0, 5),
+    spaces, teams: teams.map(t => ({ id: t.id, name: t.name, spaces: t.spaces, fixed: [...teamDevices.values()].filter(d => d.team === t.id && d.stay).length })), prefs, ports, panels, renames: labelHistory.slice(0, 5),
     decks: decks.map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns, ...d.st, up: d.st.up })),
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
     encs: encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed, ...e.st, up: e.st.up })),
-    disps: disps.map(d => ({ id: d.id, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, ...d.st, up: d.st.up })),
+    disps: disps.map(d => ({ id: d.id, kind: d.kind, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, ...d.st, up: d.st.up })),
     ndis: ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed, ...n.st, up: n.st.up, from: ndiShows(n) })), mwSignIn: !!mwAuth,
     update: { latest: update.latest, newer: update.newer, url: update.url, checked: update.checked, error: update.error, notes: update.newer ? update.notes || [] : [] },
     rooms: rooms.filter(r => r.st.route.length).map(r => ({ id: r.id, place: r.place, ip: r.ip, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route, up: r.st.up, live: r.live || null })) };
@@ -1110,7 +1206,11 @@ function push() {
   const taken = '{"taken":"' + new Date().toISOString() + '",';
   lastJson = taken + body.slice(1);
   lastPublic = taken + JSON.stringify({ ...data, addr: {}, ports: publicPorts(), renames: [], rooms: data.rooms.map(({ ip, ...r }) => r), decks: data.decks.map(({ ip, ...d }) => d), convs: data.convs.map(({ ip, ...c }) => c), mons: data.mons.map(({ ip, ...m }) => m), encs: data.encs.map(({ ip, ...e }) => e), disps: data.disps.map(({ ip, serial, ...d }) => d), ndis: data.ndis.map(({ ip, presetUrl, ...n }) => n) }).slice(1);
-  for (const [res, eng] of clients) res.write('data: ' + (eng ? lastJson : lastPublic) + '\n\n');
+  // A page whose sign-in has locked drops back to the public feed, even though its connection is still open
+  for (const [res, eng] of clients) {
+    if (typeof eng === 'string' && !sessionAlive(eng)) clients.set(res, false);
+    res.write('data: ' + (clients.get(res) ? lastJson : lastPublic) + '\n\n');
+  }
 }
 
 let rtr = hub(core.router, changed);
@@ -1124,8 +1224,8 @@ let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, fe
 const saveMons = () => { venue.mons = mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds })); };
 // Streaming encoders. feed is the router output cabled to the encoder's input, counted from 0, or null
 let encs = (venue.encs || []).map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: Number.isInteger(e.feed) && e.feed >= 0 ? e.feed : null, st: streamEncoder(e.ip, changed) }));
-let disps = (venue.disps || []).map(d => ({ id: d.id, place: d.place || '', name: d.name || '', ip: d.ip, from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: display(d.ip, changed, { sw: typeof d.sw === 'string' ? d.sw.slice(0, 40) : '', swAt: typeof d.swAt === 'string' ? d.swAt.slice(0, 30) : '' }, () => keepDisps()) }));
-const saveDisps = () => { venue.disps = disps.map(d => ({ id: d.id, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, sw: d.st.sw || '', swAt: d.st.swAt || '' })); };
+let disps = (venue.disps || []).map(d => ({ id: d.id, kind: SCREEN_KINDS.includes(d.kind) ? d.kind : 'display', place: d.place || '', name: d.name || '', ip: d.ip || '', from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: d.ip ? display(d.ip, changed, { sw: typeof d.sw === 'string' ? d.sw.slice(0, 40) : '', swAt: typeof d.swAt === 'string' ? d.swAt.slice(0, 30) : '' }, () => keepDisps()) : unwatched() }));
+const saveDisps = () => { venue.disps = disps.map(d => ({ id: d.id, kind: d.kind, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, sw: d.st.sw || '', swAt: d.st.swAt || '' })); };
 const keepDisps = () => { saveDisps(); saveVenue(); };
 const saveEncs = () => { venue.encs = encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed === undefined ? null : e.feed })); };
 // feed is the router output cabled to an encoder's input, counted from 0, or null
@@ -1172,6 +1272,41 @@ function ensureLive(r) {
 }
 
 // Changing the device list. Each change is saved to venue.json and takes effect at once.
+// What a router output feeds, when that is equipment and not a screen. Such an output is never changed from here:
+// changing it would change a recording, a stream, or what the switcher sees.
+function equipmentOn(out) {
+  if (out < (+((venue.ties || {}).routerToSwitcher) || 0)) return 'the switcher';
+  if (decks.some(d => d.feed === out)) return 'a recorder';
+  if (ndis.some(n => n.feed === out) || encs.some(e => e.feed === out)) return 'an encoder';
+  if (convs.some(c => (c.feeds || []).includes(out))) return 'a converter';
+  if ((venue.links || []).some(l => l.rtrOut === out)) return "a room's own switcher";
+  return null;
+}
+const refuse = (status, text) => Object.assign(new Error(text), { status });
+// The one way a route is changed. Everything is checked here, on the server, whatever the page offered.
+async function liveRoute(body, req) {
+  const s = (spaces || []).find(x => x.id === body.space), out = body.out, src = body.src;
+  if (!s || !s.live) throw refuse(403, 'Live changes are not turned on for that space.');
+  if (!Number.isInteger(out) || !s.dests.includes(out)) throw refuse(403, 'That screen is not in this space.');
+  if (!Number.isInteger(src) || !s.sources.includes(src)) throw refuse(403, 'That source is not one an Engineer has allowed for this space.');
+  if (!rtr.up) throw refuse(503, 'The router is not answering, so nothing was changed.');
+  if (out >= rtr.outL.length || src >= rtr.inL.length) throw refuse(422, 'The router has no such port.');
+  const eq = equipmentOn(out);
+  if (eq) throw refuse(403, 'That router output feeds ' + eq + ', so it cannot be changed here.');
+  if (rtr.lock[out]) throw refuse(423, 'That output is locked on the router, so it was left alone.');
+  // A space that belongs to a team is changed only by that team, or by an Engineer. One that belongs to none is
+  // open to anyone who can reach the page, which is what the Spaces page tells the Engineer.
+  let who = isEngineer(req) ? ', by an Engineer' : '';
+  if (!who && teams.some(t => t.spaces.includes(s.id))) {
+    const td = teamDevice(body.team, body.token, true);
+    if (!td || !td.t.spaces.includes(s.id)) throw refuse(403, 'Enter a team PIN that includes this space first.');
+    who = ', by the team "' + td.t.name + '"';
+  }
+  const was = rtr.route[out];
+  if (was === src) return;
+  await rtr.setRoute(out, src).catch(e => { throw refuse(502, e.message); });
+  log('Live change in "' + s.name + '": router output ' + (out + 1) + ' went from input ' + (was + 1) + ' to input ' + (src + 1) + who + '.');
+}
 async function deviceChange(body) {
   const place = String(body.place || '').trim().slice(0, 60);
   // NDI converters: their place, the name you give them (they report none without signing in), and removing them
@@ -1217,10 +1352,25 @@ async function deviceChange(body) {
     if (port !== null && !(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router output.');
     en.feed = port;
     saveEncs();
-  } else if (body.action === 'disp-src' || body.action === 'disp-name') {
+  } else if (body.action === 'screen-add') {
+    // A screen that is not on the network: an LED wall, a projector, a TV. It is recorded so a path has an end.
+    const name = String(body.name || '').trim().slice(0, 60);
+    if (!SCREEN_KINDS.includes(body.kind)) throw new Error('Choose what kind of screen it is.');
+    if (!name) throw new Error('Enter a name for the screen.');
+    if (!place) throw new Error('Enter where the screen is.');
+    let n = 1; while (disps.some(x => x.id === 'disp-' + n)) n++;
+    disps.push({ id: 'disp-' + n, kind: body.kind, place, name, ip: '', from: null, feed: null, st: unwatched() });
+    saveDisps();
+  } else if (body.action === 'disp-src' || body.action === 'disp-name' || body.action === 'disp-kind') {
     const dp = disps.find(x => x.id === body.id);
-    if (!dp) throw new Error('That display is no longer in the list.');
-    if (body.action === 'disp-name') dp.name = String(body.name || '').trim().slice(0, 60);
+    if (!dp) throw new Error('That screen is no longer in the list.');
+    if (body.action === 'disp-kind') { if (!SCREEN_KINDS.includes(body.kind)) throw new Error('Choose what kind of screen it is.'); dp.kind = body.kind; }
+    else if (body.action === 'disp-name') {
+      const nm = String(body.name || '').trim().slice(0, 60);
+      // A screen that is not on the network has no name of its own to fall back on
+      if (!nm && !dp.ip) throw new Error('Enter a name for the screen.');
+      dp.name = nm;
+    }
     else {
       // What is plugged into the display: a decoder on the network, a router output, or nothing recorded
       const m = /^(ndi|out):(.+)$/.exec(String(body.src || ''));
@@ -1342,7 +1492,7 @@ async function deviceChange(body) {
       const d = await probeDisp(ip, 3000);
       if (!d.isDisp) throw new Error('No Samsung display answered at that address.');
       let n = 1; while (disps.some(x => x.id === 'disp-' + n)) n++;
-      disps.push({ id: 'disp-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: display(ip, changed, null, () => keepDisps()) });
+      disps.push({ id: 'disp-' + n, kind: 'display', place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: display(ip, changed, null, () => keepDisps()) });
       saveDisps(); saveVenue(); lastBody = ''; changed();
       return;
     }
@@ -1408,7 +1558,7 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write('retry: 3000\n\n');
     if (lastJson) res.write('data: ' + (eng ? lastJson : lastPublic) + '\n\n');
-    clients.set(res, eng);
+    clients.set(res, eng ? (sessionOf(req) || true) : false);
     req.on('close', () => clients.delete(res));
     return;
   }
@@ -1517,9 +1667,69 @@ http.createServer((req, res) => {
       .catch(e => { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(e && e.message ? e.message : 'That did not work.'); });
     return;
   }
+  if (url === '/route' && req.method === 'POST') {
+    readBody(req, 1024).then(buf => liveRoute(JSON.parse(buf.toString('utf8')) || {}, req))
+      .then(() => { res.writeHead(204); res.end(); })
+      .catch(e => { res.writeHead(e.status || 400); res.end(e.status ? e.message : 'Bad request'); });
+    return;
+  }
+  if (url === '/teams' && req.method === 'POST') {
+    readBody(req, 8 * 1024).then(buf => teamChange(JSON.parse(buf.toString('utf8')) || {}))
+      .then(() => { res.writeHead(204); res.end(); lastBody = ''; push(); })
+      .catch(e => { res.writeHead(e.status || 400); res.end(e.status ? e.message : 'Bad request'); });
+    return;
+  }
+  // A volunteer enters a team's PIN. The answer is the team and a token for this device; nothing is kept here.
+  if (url === '/team/enter' && req.method === 'POST') {
+    readBody(req, 1024).then(buf => {
+      const wait = Math.ceil((teamLockedUntil - Date.now()) / 1000);
+      if (wait > 0) { res.writeHead(429); res.end('Too many wrong tries. Wait ' + wait + ' seconds and try again.'); return; }
+      const pin = String((JSON.parse(buf.toString('utf8')) || {}).pin || ''), t = /^\d{4,8}$/.test(pin) ? teamByPin(pin) : null;
+      if (!t) {
+        if (++teamFails >= 5) { teamFails = 0; teamLockedUntil = Date.now() + 30000; log('Five wrong team PIN tries in a row. Team PIN entry is paused for 30 seconds.'); }
+        res.writeHead(403); res.end('No team has that PIN.'); return;
+      }
+      teamFails = 0;
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ id: t.id, name: t.name, token: newTeamDevice(t) }));
+    }).catch(e => { res.writeHead(e.status || 400); res.end(e.status ? e.message : 'Bad request'); });
+    return;
+  }
+  // A team device says it is still in use (touch), is leaving (leave), or asks to become a fixed device (stay), which
+  // needs an Engineer: one signed in on that device, or the Engineer PIN typed there.
+  if ((url === '/team/touch' || url === '/team/leave' || url === '/team/stay') && req.method === 'POST') {
+    readBody(req, 1024).then(buf => {
+      const b = JSON.parse(buf.toString('utf8')) || {}, td = teamDevice(b.team, b.token, url !== '/team/leave');
+      if (!td) { res.writeHead(403); res.end('This device is locked. Enter the team PIN again.'); return; }
+      if (url === '/team/leave') { teamDevices.delete(td.k); if (td.d.stay) saveTeamDevices(); }
+      if (url === '/team/stay') {
+        if (!isEngineer(req)) {
+          if (!authCfg) { res.writeHead(403); res.end('Set an Engineer PIN first.'); return; }
+          const wait = Math.ceil((pinLockedUntil - Date.now()) / 1000);
+          if (wait > 0) { res.writeHead(429); res.end('Too many wrong tries. Wait ' + wait + ' seconds and try again.'); return; }
+          if (!pinMatches(b.pin)) {
+            if (++pinFails >= 5) { pinFails = 0; pinLockedUntil = Date.now() + 30000; log('Five wrong PIN tries in a row. PIN entry is paused for 30 seconds.'); }
+            res.writeHead(403); res.end('That Engineer PIN is not right.'); return;
+          }
+          pinFails = 0;
+        }
+        td.d.stay = b.stay !== false; saveTeamDevices();
+        log('A device set to the team "' + td.t.name + '" was ' + (td.d.stay ? 'made a fixed device: it no longer locks when left alone.' : 'made an ordinary device again.'));
+        lastBody = ''; push();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ stay: url !== '/team/leave' && td.d.stay }));
+    }).catch(() => { res.writeHead(400); res.end('Bad request'); });
+    return;
+  }
+  if (url === '/auth/touch' && req.method === 'POST') { res.writeHead(authCfg && sessionOf(req) ? 204 : 401); res.end(); return; }
   if (url === '/spaces' && req.method === 'POST') {
     readBody(req, 256 * 1024).then(buf => {
       spaces = cleanSpaces(JSON.parse(buf.toString('utf8')));
+      // A team does not keep a space that is gone
+      let dropped = false;
+      teams.forEach(t => { const keep = t.spaces.filter(id => spaces.some(s => s.id === id)); if (keep.length !== t.spaces.length) { t.spaces = keep; dropped = true; } });
+      if (dropped) saveTeams();
       fs.writeFileSync(SPACES_FILE, JSON.stringify(spaces, null, 1));
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad spaces'); });
@@ -1582,6 +1792,7 @@ http.createServer((req, res) => {
       prefs = {
         hideRooms: (Array.isArray(raw.hideRooms) ? raw.hideRooms : []).filter(x => typeof x === 'string' && /^[\w-]{1,40}$/.test(x)).slice(0, 50),
         hideFloor: !!raw.hideFloor, hideGear: !!raw.hideGear, noUpdateCheck: !!raw.noUpdateCheck,
+        idleEng: IDLE_CHOICES.includes(raw.idleEng) ? raw.idleEng : 15, idleTeam: IDLE_CHOICES.includes(raw.idleTeam) ? raw.idleTeam : 30,
         roomNames: cleanRoomNames(raw.roomNames),
       };
       fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));

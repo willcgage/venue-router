@@ -4,7 +4,7 @@ A web console that shows what every screen in a building is displaying and trace
 
 There is no installer yet. See [Download and install](#download-and-install) for the steps to set it up by hand.
 
-**It watches, with two exceptions.** Nothing in this project changes a route, a lock, a recording or any other setting on a device. Routers and switchers are listened to, and recorders are only asked for their status. Every ten seconds a router is also asked the protocol's own "are you there" question (`PING`), which changes nothing. Routing changes made in the page are either refused (Live) or pretend (Sandbox). The exception is names: an engineer who has entered the PIN can send new port names to the main router and new input names to the main switcher from the Ports page, after reviewing and confirming them. See "Renaming on the router" and "Renaming on the switcher" below. The other exception is restarting a recorder: an engineer who has entered the PIN can restart a HyperDeck from the Devices page, after confirming. See "Restarting a recorder" below.
+**It watches, with three exceptions.** Out of the box, nothing in this project changes a route, a lock, a recording or any other setting on a device. The third exception is off until an Engineer turns it on for a space: see "Changing a screen on the live system". Routers and switchers are listened to, and recorders are only asked for their status. Every ten seconds a router is also asked the protocol's own "are you there" question (`PING`), which changes nothing. Routing changes made in the page are either refused (Live) or pretend (Sandbox). The exception is names: an engineer who has entered the PIN can send new port names to the main router and new input names to the main switcher from the Ports page, after reviewing and confirming them. See "Renaming on the router" and "Renaming on the switcher" below. The other exception is restarting a recorder: an engineer who has entered the PIN can restart a HyperDeck from the Devices page, after confirming. See "Restarting a recorder" below.
 
 ## What it does
 
@@ -72,7 +72,7 @@ The **Show** selector on the System map chooses what is drawn:
 | Show | What it draws |
 |---|---|
 | Whole system: every device | One box per device and the cabling between them. See below |
-| Room screens | The grouped screens and what feeds them |
+| Room screens | Every screen and what feeds it: the outputs grouped on the Spaces page, then any other output that feeds a display, TV, LED wall, projector or monitor, under the place it is in |
 | Every router output | All router outputs, traced through the switcher to their source |
 | Router: inputs to outputs | The router by itself, each input joined to the outputs it feeds |
 | Switcher: inputs to outputs | The switcher by itself |
@@ -749,6 +749,27 @@ What the recorder says about itself is shown too:
 - **The card.** "Card error", "Card cannot be recorded to" and "No card" are shown in place of "Not recording". The System map's detail also says whether the recorder is locked to reference.
 - **A silent connection.** Every question gets an answer, so a recorder that has said nothing for more than two rounds of questions is connected to again.
 
+### Changing a screen on the live system
+
+By default the live system can only be watched, and changes are practised in Sandbox. An Engineer can lift that for one space at a time, on the Spaces page, with "Volunteers can change these screens on the live system". Then a volunteer who opens that space can tap a screen and choose a source, and the router is told to make that one change.
+
+What is allowed is narrow, and the server checks every part of it again, whatever the page offered:
+
+- Only the screens in that space, and only the sources the Engineer ticked for it.
+- Never a router output that feeds the switcher, a recorder, an encoder, a converter or a room's own switcher.
+- Never an output that is locked on the router.
+- Only the router. Quick settings, and anything on the switcher, stay practice-only.
+
+**Teams.** A team is a name, a PIN of 4 to 8 digits, and the spaces that PIN opens, set up at the bottom of the Spaces page. Give a team's PIN to the people who run those rooms. A device where it has been entered shows only that team's spaces, including ones hidden from other volunteers, and stays that way until someone chooses "Leave this team". The device keeps a token from the server, not the PIN.
+
+A space that belongs to a team can be changed only by that team or by a signed-in Engineer. A space that belongs to no team can be changed by anyone who can open the page on the network, and the Spaces page says so. Only a salted hash of each PIN is kept, in `teams.json`. Each team needs its own PIN, different from the Engineer PIN, and five wrong tries pause team PIN entry for 30 seconds.
+
+**Locking a device that is left alone.** A device that used a PIN and then sits unused locks itself, and the PIN has to be entered again. Engineer view locks after 15 minutes without use and a team device after 30; an Engineer can change both on the Spaces page, from 5 minutes to 4 hours. The server keeps the time for each device, so closing the page or leaving it open does not get round it, and a locked Engineer page is sent only what any visitor is sent. An Engineer sign-in also ends after twelve hours whatever happens.
+
+A tablet that lives in a room can be made a fixed device: on that device, choose "Keep this device unlocked" and enter the Engineer PIN. It then stays set to its team and does not lock, including across a restart of the server. The Spaces page shows how many fixed devices each team has, and "Lock every device set to this team" makes all of them enter the PIN again. Changing a team's PIN does the same.
+
+Every change is written to the log with the space, the output and the inputs it moved between.
+
 ### Restarting a recorder
 
 The HyperDeck protocol has a `reboot` command, and it is the one thing this app can send that changes a recorder. It is on the Devices page, under Edit for a recorder, as "Restart this recorder".
@@ -758,6 +779,14 @@ The HyperDeck protocol has a `reboot` command, and it is the one thing this app 
 - If the recorder is recording, the question says so and the button reads "Stop the recording and restart". The server checks again when the request arrives, and refuses a restart of a recording recorder that was not confirmed in those words.
 - A recorder that is not answering cannot be restarted from here.
 - Each restart is written to the app's log.
+
+### Screens
+
+A screen is anything a person looks at: a display, a TV, an LED wall, a projector or a monitor. The screen is where a path ends, and the device is the thing that has that screen. On the System map each screen is one box, with the device and its state on the line under it, as in "Lobby left, in standby".
+
+"Room screens" lists a screen as soon as it is tied to a router output on the Devices page. It does not have to be added to a Space first. A Space is still how screens are grouped for volunteers; a screen that is in one stays under that Space, and the rest are listed under the place they are in. A router output that nobody named is called after the screen it feeds.
+
+A screen that is not on the network, such as an LED wall behind a processor or a projector, is added on the Devices page under "Or add a screen that is not on the network": its kind, a name and where it is. The app asks it nothing and shows it as "Not watched", never as not answering. Its kind can be changed under Edit.
 
 ### Displays
 
@@ -805,14 +834,14 @@ An encoder's router output is found by itself where one router output is labelle
 
 **An encoder is a pass-through, not a screen.** The router output that feeds an encoder is carried over the network to every decoder showing it, and those decoders are the displays. So:
 
-- The Overview has a **Displays on the network** list: each decoder, where it is, the picture on it, and the encoder and router output it comes by way of. Volunteers see the same displays under "Screens on the network".
+- The Overview has a **Decoders on the network** list: each decoder, where it is, the picture on it, and the encoder and router output it comes by way of. Volunteers see the same displays under "Screens on the network".
 - Where a space lists an encoder's router output, it is marked "NDI encoder" and the displays showing it are listed beneath.
 - A signal path for that output does not stop at the encoder. It carries on to the display, or says how many displays are showing it.
-- On the **System map**, the encoder's router output is replaced by one row for each display showing it, so a line runs from the source to the screen on the wall. An encoder that no display is showing keeps its row, marked "encoder, no display".
+- On the **System map**, the encoder's router output is replaced by one row for each display showing it, so a line runs from the source to the screen on the wall. An encoder that no display is showing keeps its row, marked "encoder, no decoder".
 - In the map's **Whole system** view, each encoder is a box fed by the router, and the displays showing it are drawn one step further right, joined to it by a line. That line is the network, not a cable. Displays showing something that is not one of your encoders are grouped under "Other sources".
 - On the Ports page the output's "Connected" column names the encoder and how many displays show it.
 
-Changing the router output that feeds an encoder changes every display that shows it.
+Changing the router output that feeds an encoder changes every decoder that shows it.
 
 What the app does with the sign-in:
 
