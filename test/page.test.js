@@ -1555,3 +1555,15 @@ test('the Engineer overview offers to change any router output, and says when it
   assert.match(h, /Showing now: \d+ · /);
   assert.doesNotMatch(h, /undefined|NaN/);
 });
+
+
+test('the sources an Engineer can allow for a space include every router input, with the ones from the switcher', () => {
+  const p = loadPage(fixture.snapshot());
+  const h = p.spSourcesHtml({ id: 'lobby', sources: [9] });
+  assert.equal((h.match(/data-sp-src=/g) || []).length, fixture.router().inL.length, 'one tick box for each router input');
+  assert.match(h, /From the switcher/, 'inputs that come back from the switcher are offered');
+  assert.match(h, /type="search"/);
+  assert.match(h, /1 of \d+ ticked/);
+  assert.equal((h.match(/ checked>/g) || []).length, 1);
+  assert.doesNotMatch(h, /undefined|NaN/);
+});

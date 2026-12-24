@@ -776,7 +776,7 @@ What is allowed is narrow, and the server checks every part of it again, whateve
 - Only the screens in that space, and only the sources the Engineer ticked for it.
 - Never a router output that feeds the switcher, a recorder, an encoder, a converter or a room's own switcher.
 - Never an output that is locked on the router.
-- Only the router. Quick settings, and anything on the switcher, stay practice-only.
+- Only the router. Anything on the switcher stays practice-only. A quick setting can be applied only when every change in it is one of the above.
 
 **Teams.** A team is a name, a PIN of 4 to 8 digits, and the spaces that PIN opens, set up at the bottom of the Spaces page. Give a team's PIN to the people who run those rooms. A device where it has been entered shows only that team's spaces, including ones hidden from other volunteers, and stays that way until someone chooses "Leave this team". The device keeps a token from the server, not the PIN.
 

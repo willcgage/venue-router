@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.25.1",
+    "date": "2026-12-24",
+    "summary": "The sources an Engineer can allow for a space now include the ones from the switcher, and the list can be searched.",
+    "changes": [
+      "Fixed: on the Spaces page, \"Sources volunteers can choose\" left out router inputs that come back from the switcher, and inputs with no name. Every router input is now listed.",
+      "Each source shows its router input number. One that comes from the switcher says so and names the switcher output.",
+      "New: a search box above the list filters by name or router input number as you type.",
+      "The list scrolls in its own box and shows how many sources are ticked."
+    ]
+  },
+  {
     "version": "1.25.0",
     "date": "2026-12-24",
     "summary": "An Engineer can change the live router from the app, and a quick setting built in Sandbox can be applied to the real router.",
