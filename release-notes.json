@@ -1,5 +1,26 @@
 [
   {
+    "version": "1.24.0",
+    "date": "2026-12-24",
+    "summary": "The app no longer needs a main router or switcher, any device can be cabled to any other, and the setup can be backed up and put back.",
+    "changes": [
+      "The main router and the main switcher are each optional. The app works with both, with one, or with neither. With neither it is still the record of devices, screens, spaces and cabling, and still watches the other devices.",
+      "First-time setup takes either address, both, or \"Start without either\". On the Devices page a main router or switcher can be added later, or removed with \"Remove from the app\". Removing one asks you to confirm, says what goes with it, and makes a backup first.",
+      "A saved setup now wins over addresses typed when starting the app by hand. Change the main router or switcher on the Devices page.",
+      "Every device has inputs and outputs, and a cable joins two of them. \"Edit\" on a device on the Devices page draws it with a socket for each input and output. Select a socket, then the socket at the other end.",
+      "A screen can be on an output of any device, not only the router: a switcher, a room switcher, a recorder, a converter or a decoder.",
+      "New on the System map: \"Follow a picture\" follows the recorded cables from any screen, monitor, recorder or encoder back to its source. Where a cable is not recorded, or a device does not say what it is passing, the path stops and says so.",
+      "The whole-system map draws recorded cables between devices, with or without a main router.",
+      "A Space is now a room. A screen is in a Space because of where it is recorded as being, on the Devices page. It is no longer picked from a list of router outputs.",
+      "Nothing is worked out from the wording of a label any more. Cabling suggestions and plates guessed from labels are gone, and a label counts as unnamed only when it is empty.",
+      "The cables between the router and the switcher are now a list an Engineer records, with a quick fill for port order.",
+      "A setup from an older version is moved once, the first time this version starts. Old Space outputs with nothing recorded on them become unnamed screens in that Space, and the files as they were are kept beside the new ones. An unnamed screen cannot be changed live until an Engineer names it.",
+      "New: Backups. An Engineer can back up everything the app has recorded, see each backup and what it holds, put one back, and delete one. The app can also back up daily or weekly by itself.",
+      "New: Start over, on the Spaces page. It clears the spaces and teams, everything recorded, or the whole setup. Everything is backed up first and the word RESET must be typed.",
+      "None of this sends anything to a device."
+    ]
+  },
+  {
     "version": "1.23.0",
     "date": "2026-12-22",
     "summary": "Everything a person looks at is now a screen, and an Engineer can let teams change what a screen shows.",

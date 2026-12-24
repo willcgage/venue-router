@@ -77,7 +77,7 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 Type: files; Name: "{app}\Venue Router.url"
 
 [Messages]
-FinishedLabel=Venue Router is installed and running. It starts by itself whenever this computer starts.%n%nOpen it on this computer first: if it has not been set up yet it will ask for the addresses of your router and switcher. Then set an Engineer PIN under Spaces.
+FinishedLabel=Venue Router is installed and running. It starts by itself whenever this computer starts.%n%nOpen it on this computer first: if it has not been set up yet it will ask for the addresses of your router and switcher, and either can be left out. Then set an Engineer PIN under Spaces.
 
 [Code]
 function Helper(const ScriptPath, Action, Extra: String): Integer;

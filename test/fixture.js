@@ -41,7 +41,7 @@ const switcher = () => ({
 
 const ties = { routerToSwitcher: 4, switcherToRouter: 2 };
 const spaces = () => [{ id: 'lobby', name: 'Lobby', dests: [6, 7, 8], confirm: false, hidden: false, modes: [] }];
-const ports = () => ({ plates: { in: 'RTR-IN-{n}', out: 'RTR-OUT-{n}' }, rtr: { in: { 5: { connected: 'Handheld camera', notes: 'engineers only' } }, out: {} } });
+const ports = () => ({ plates: { in: 'RTR-IN-{n}', out: 'RTR-OUT-{n}', inOn: '3-4, 6, 10-16', outOn: '8, 11-16' }, rtr: { in: { 5: { connected: 'Handheld camera', notes: 'engineers only' } }, out: {} } });
 
 // What the page is given, in snapshot form. deviceLinks adds a recorder and a converter with their cabling set.
 function snapshot({ deviceLinks = true, withPorts = true } = {}) {

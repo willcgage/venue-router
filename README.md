@@ -1,6 +1,6 @@
 # Venue Router
 
-A web console that shows what every screen in a building is displaying and traces each picture back to its source. It is built for a Blackmagic Videohub router and an ATEM switcher, and designed so volunteers can read it without understanding a routing table.
+A web console that shows what every screen in a building is displaying and traces each picture back to its source. It is built for a Blackmagic Videohub router and an ATEM switcher, and designed so volunteers can read it without understanding a routing table. Neither is required: a building with only one of them, or with neither, can still use it to keep the record of its devices, screens, spaces and cabling. See "A building without a main router or switcher".
 
 There is no installer yet. See [Download and install](#download-and-install) for the steps to set it up by hand.
 
@@ -187,7 +187,7 @@ If this Mac already runs Venue Router from a downloaded folder, run `./install-m
 
 ### First start
 
-The first time, the app asks for the addresses of your main router and main switcher. It checks that both answer, and puts them the right way round if they were swapped. This page only works on the computer the app is installed on.
+The first time, the app asks for the addresses of your main router and main switcher. Leave a box empty for one you do not have, or choose **Start without either**. It checks that each address you gave answers, and puts them the right way round if they were swapped. Either one can be added, replaced or removed later on the **Devices** page. This page only works on the computer the app is installed on.
 
 Then carry on from [Set it up](#6-set-it-up).
 
@@ -260,7 +260,7 @@ These steps run the app straight from the source instead of from an installer. U
 
 - **A computer that stays on**, running Windows 10 or 11 or macOS, on a network that can reach your devices.
 - **[Node.js](https://nodejs.org/) 18 or later.** Install the LTS version, then open a new terminal window so it is picked up.
-- **The addresses of your main router and main switcher**, such as `10.0.0.10` and `10.0.0.11`.
+- **The addresses of your main router and main switcher**, if the building has them, such as `10.0.0.10` and `10.0.0.11`.
 - **[Git](https://git-scm.com/)**, if you want to download with one command and update later. It is optional.
 
 The computer must be able to reach these ports on your devices:
@@ -302,7 +302,7 @@ node server.js <router-ip> <switcher-ip>
 
 Then open http://localhost:8787 on that computer. You should see the Volunteer page, with "No spaces yet".
 
-The two addresses are saved in `venue.json`, so you only type them this once. If you leave them out, the app asks for them on a setup page instead. Stop the server with Ctrl+C before the next step.
+The two addresses are saved in `venue.json`, so you only type them this once. Typed addresses are only used when nothing is saved yet: after that the saved setup wins, and the main router and switcher are changed on the **Devices** page. If you leave them out, the app asks for them on a setup page instead, where either can be left empty. Stop the server with Ctrl+C before the next step.
 
 If the page says it is still connecting, the computer cannot reach the router or the switcher. Check the addresses and the network.
 
@@ -336,7 +336,7 @@ Do these on the computer that runs the app. Until a PIN is set, Engineer view on
 
 1. Open http://localhost:8787, choose **Engineer view**, go to **Spaces**, and set a PIN at the bottom.
 2. Go to **Devices** and choose **Find devices** to add recorders, converters, monitors and room switchers.
-3. Tell the app about your tie-lines by editing `ties` in `venue.json`, then restart. See [Set up your venue](#set-up-your-venue). Without this, paths are not followed through the switcher.
+3. Record the cables between the router and the switcher. In Engineer view, open **Devices**, choose **Edit** on the main router or the main switcher, and add each cable under **Router to switcher** and **Switcher back to router**. If they are wired in port order, **Fill the first ones in order** records them all at once. Without this, paths are not followed through the switcher.
 4. Go to **Spaces** and add your rooms and the screens in each.
 5. During a service, when everything is set correctly, choose **Save as Normal service** on the Overview.
 
@@ -425,7 +425,7 @@ Nothing about a venue lives in the code. Everything is in files next to the serv
 {
   "places": { "rtr": "Rack Room", "sw": "Rack Room" },
   "core": { "router": "10.0.0.10", "switcher": "10.0.0.11" },
-  "ties": { "routerToSwitcher": 20, "switcherToRouter": 8 },
+  "ties": { "toSwitcher": [[0, 1], [1, 2]], "toRouter": [[0, 0]] },
   "common": [],
   "niceNames": { "out": {}, "src": {}, "mix": {} },
   "rooms": [{ "id": "room-chapel", "place": "Chapel", "ip": "10.0.0.50" }],
@@ -436,12 +436,12 @@ Nothing about a venue lives in the code. Everything is in files next to the serv
 Written by the Devices page:
 
 - `places`: where the router (`rtr`) and switcher (`sw`) are.
-- `core`: the addresses of the main router and main switcher, used when none are given on the command line.
+- `core`: the addresses of the main router and main switcher. Either is `null` when the building has none. Once this is saved, addresses given on the command line are not used.
 - `rooms`, `decks`, `convs`, `mons`: room switchers, recorders, converters and monitors, with their cabling.
 
 Edited by hand:
 
-- `ties`: the tie-lines between router and switcher. `routerToSwitcher: 20` means router outputs 1 to 20 feed switcher inputs 1 to 20. `switcherToRouter: 8` means switcher outputs 1 to 8 feed router inputs 1 to 8. Without this, paths are not traced through the switcher.
+- `ties`: the cables between router and switcher, one entry each. It is filled in on the Devices page, so there is no need to edit it by hand. `toSwitcher` holds pairs of router output and switcher input; `toRouter` holds pairs of switcher output and router input. Router ports and switcher outputs count from 0, and a switcher input is its own number. The app assumes nothing about which ports are tied. A file from before version 1.24, with the two counts `routerToSwitcher` and `switcherToRouter`, is rewritten once as the list those counts stood for (the first ports, in order), and the file as it was is kept as `venue.before-rooms.json`. Without ties, paths are not traced through the switcher.
 - `common`: the router inputs (counted from 0) offered first when choosing a source. Left empty, the first 16 named inputs are used.
 - `niceNames`: optional friendlier names for router outputs (`out`, by number counted from 0), sources (`src`, by label) and switcher mixes (`mix`, by number). With any set, Engineer view gets a "Nice names" switch.
 - `links`: which router output (counted from 0) feeds a room, and which input on that room's switcher it lands on. Use `null` if unknown. This can also be set on the Devices page, under each room switcher.
@@ -474,7 +474,7 @@ Some router ports end at a plate on a wall, and the rest go to equipment in the 
 - **How the plates are marked**, with `{n}` where the port number goes: `RTR-IN-{n}` for inputs and `RTR-OUT-{n}` for outputs.
 - **Which ports have a plate**, as port numbers and ranges such as `66-96, 113-120`.
 
-You usually only enter the first. The app works out which ports have a plate from their labels: a port already named after its plate (`RTR-IN-66`, `RTR-IN-67 Stage camera`), or one that carries its own port number (`70: Podium`). The card shows what it found, marked "Worked out from the labels". If that is right there is nothing more to do. If a port is missing or should not be there, choose **Change** and edit the ranges, or tick or untick "This port ends at a wall plate" when editing a single port. A port tied to the switcher, a recorder or a converter is never treated as a plate, even inside a range.
+A port has a plate only when it is in the list. The app does not work out plates from the labels, so a marking with no ports listed means no port has a plate. Before version 1.24 the list was guessed from labels until one was saved; if yours was never saved, enter it once. To change it, choose **Change** and edit the ranges, or tick or untick "This port ends at a wall plate" when editing a single port. A port tied to the switcher, a recorder or a converter is never treated as a plate, even inside a range.
 
 **A plate with its own marking.** Not every plate follows the pattern: one behind a display might say `MON1`. When editing a port that ends at a wall plate, the box **Plate is marked** holds what is printed on it. It is filled in with the usual marking, so it only needs changing for a plate that is different. That marking then takes the plate's place in the port's standard name. If the marking and the description say the same thing, as with a plate marked `MON1` on a port labelled `MON 1`, the name is just `MON1`.
 
@@ -501,7 +501,7 @@ Setting a plate pattern also switches on the naming standard for that direction.
 | A recorder or converter | Left as it is, because its label names the device port | `REC-IN-01`, `TRNX-OUT-1A` |
 | Anywhere else, such as other equipment in the rack | Just what it is for, with no plate name | `Multiview 1` |
 
-The app knows which is which from the ties in `venue.json` and the cabling on the Devices page.
+The app knows which is which from the ties and the cabling recorded on the Devices page.
 
 A plate is never renamed: its marking is what is on the wall. The equipment in the name is what is typed under Connected, or else the words already in the label, or else the monitor or encoder recorded on that output. Because the plate is always part of the name, one piece of equipment on several ports still gives each port its own name. A label written the other way round is turned round, not doubled.
 
@@ -531,7 +531,7 @@ The standard name is shown in grey under "Should be". To give one port a differe
 - The switcher and room switchers have no plates, so they are checked only where a new label has been entered.
 - With no plate pattern and no new labels, nothing is checked.
 
-The check tells you what to change. Recording and checking change nothing on a device. Router names in this style still work with everything else in the app, including the cabling it reads from labels such as `REC-IN-01`.
+The check tells you what to change. Recording and checking change nothing on a device. Router names in this style still work with everything else in the app.
 
 #### Renaming on the router
 
@@ -584,13 +584,15 @@ The register is saved in `ports.json`. An offline snapshot carries it too, witho
 
 ### Names and places that fill themselves in
 
-**An output named after its monitor.** A router output whose label is only its own number or plate, such as `RTR-OUT-12`, says nothing about where it goes. When a monitor is recorded as fed by it, the output is shown under the monitor's name everywhere: in its space, on the map and in a signal path. A monitor fed by two outputs, such as a scope with two screens, shows them as "SDI 1" and "SDI 2". What you enter under Connected on the Ports page still comes first, and a label that already says something is left alone.
+**An output named after what is on it.** A router output whose label is empty, or is exactly the plate marking set on the Ports page, such as `RTR-OUT-12`, says nothing about where it goes. When a monitor or a named screen is recorded as fed by it, the output is shown under that name everywhere: in its space, on the map and in a signal path. A monitor fed by two outputs, such as a scope with two screens, shows them as "SDI 1" and "SDI 2". What you enter under Connected on the Ports page still comes first, and a label that says anything else is shown as it is.
 
-**Rooms and locations.** A place has two parts: the room, and the location inside it. "Main hall" is a room; "FOH" is a location in it. Wherever the app asks where something is (a port, a patch panel, a device, a run on the Cabling page), the room is picked from a list and the location is typed, with the locations already used in that room offered as you type.
+**Nothing is read from the wording of a label.** A label is unnamed only when it is empty. The app does not take `Output 12`, or any other wording, to mean a port is unused, and it does not work out what is plugged into a recorder, a converter, a monitor or an encoder from what a port is called. Labels differ from one building to the next. Cabling is what an Engineer recorded, and nothing else. The one thing taken off a label when it is shown is the plate marking, in the pattern you set on the Ports page.
 
-The list of rooms is on the **Spaces** page, under **Rooms**. Until you add or remove a room, it is worked out from the spaces and the places already in use. Places that are in no room on the list are named there, so they can be fixed. For a place that fits no room, choose **Not in the list** and type it as before; **Add as a room** puts what you typed on the list.
+**Spaces and locations.** A place has two parts: the space, which is the room, and the location inside it. "Main hall" is a space; "FOH" is a location in it. Wherever the app asks where something is (a port, a patch panel, a device, a run on the Cabling page), the space is picked from a list and the location is typed, with the locations already used there offered as you type.
 
-**Rooms on the floor plan.** In Engineer view, each room on the list can be placed on the floor plan, the same way a screen is: choose Arrange, select the room, and click the plan. A room's pin stands for everything recorded in that room. Select it to see the screens, devices, patch panels and ports there, grouped by location. The pin turns amber when a screen in the room differs from Normal service, and red when a device in it is not answering. A space with the same name as a room puts its screens in that room.
+The list is the list of spaces, on the **Spaces** page. Places in use that are in no space are named at the bottom of that page, each with **Make it a space**. For a place that fits no space, choose **Not in the list** and type it as before.
+
+**Spaces on the floor plan.** In Engineer view, each space can be placed on the floor plan, the same way a screen is: choose Arrange, select it, and click the plan. Its pin stands for everything recorded there. Select it to see the screens, devices, patch panels and ports, grouped by location. The pin turns amber when a screen there differs from Normal service, and red when a device there is not answering.
 
 Nothing that was recorded before is changed. A place is still kept as one line of text, the room and then the location, such as "Main hall FOH", and a place that begins with a room's name is shown as being in that room.
 
@@ -661,6 +663,17 @@ Only Panel and Jack are required. A column left out of the file is left alone, a
 
 This is a record kept by people. If a cable is moved in the rack and not here, the app shows the old patch. It is saved in `panels.json`, and an offline snapshot carries it.
 
+### Following a picture along recorded cables
+
+Every device has inputs and outputs, and a cable goes from one device's output to another device's input. Where those cables are recorded on the Devices page, a picture can be followed from where it ends back to where it starts, through any mix of router, switcher, room switcher, converter, recorder and NDI units. A main router is not needed.
+
+On the System map, choose **Whole system: every device**. The **Follow a picture** card is at the top. Choose a screen, a monitor, a recorder or an encoder. In a space, **Signal path** on a screen that is on another device's output opens the same card. A screen on a router output opens the path described above.
+
+- The path is drawn as a chain, one box for each device, with the input the picture comes in on and the output it leaves on.
+- It follows each recorded cable, then asks the device at the other end what that output is carrying: a router or switcher by its routing, a converter by the input it is switched to, a decoder by the encoder it is showing.
+- Nothing is guessed. The path stops, and says why in a sentence, where no cable is recorded, where a device is not answering, and where a device does not say what it is passing. A recorder says only whether it is recording or playing. Recording, the path carries on through its input. Playing, the path starts at the recorder. Stopped, the path ends there as "Not known".
+- An input of a switcher with no cable recorded into it is shown as the source, by the switcher's name for it, with "No cable is recorded into it".
+
 ### Devices
 
 The **Devices** page in the Engineer menu is where the app's routers and switchers are managed:
@@ -670,54 +683,36 @@ The **Devices** page in the Engineer menu is where the app's routers and switche
 - The device list is a table: device, type, where it is, address, state and connections. Select a column heading to sort by it.
 - **Edit** opens a device's settings under its row: where it is, how it is cabled to the router, and Remove. Removing a device only takes it out of the app.
 
+#### Cables
+
+**Edit** on any device shows it as a box with a socket for each input on the left and each output on the right. This is where cables are recorded, between any two devices, with or without a main router or switcher.
+
+1. Select a socket. The page asks what is at the other end of its cable and lists the devices that have a socket to offer.
+2. Select the device, then its socket. Each one says whether it is free or what is already plugged into it. A device with one free socket is not asked about.
+3. The cable is recorded. The × on a socket takes its cable away.
+
+- An output is one cable and goes to one place. If the output you choose already has a cable, the board says where it goes and offers **Move it here**. **Leave it where it is** changes nothing.
+- An input is one cable. Recording a new one replaces the old one.
+- A router or a switcher lists the sockets it reports. Other devices show each socket in use and one spare, up to eight.
+- A router with many ports shows only the sockets in use, with a button to plug a cable into another.
+- Recording a cable changes the app's record only. Nothing is sent to any device.
+
+The older settings under the board (the router output a recorder records from, the cables between the router and the switcher, a room switcher's building feed, what a screen is plugged into) hold the same cables. A change in either place shows in the other.
+
+#### How a cable is kept
+
+A cable has one shape: `{ "from": { "dev": "rec-1", "out": 0 }, "to": { "dev": "rtr", "in": 6 } }`. `dev` is `rtr` for the main router, `sw` for the main switcher, or the id a device was given when it was added. Ports count from 0.
+
+Setups made before this keep working and are not rewritten. The app reads their records as cables each time: the router ports set on a device, the cables between the router and the switcher, a room switcher's building feed, and what a screen is plugged into. A new cable is kept in one of those places when it fits one, so spaces, live changes and the Ports page see it. A cable that fits none of them, such as a switcher output into a converter, is kept in a `cables` list in `venue.json`. A cable goes when either of its devices is removed from the app.
+
 #### Cabling
 
 Blackmagic devices do not report what is plugged into them, so the app cannot read cabling from the hardware. What the system does hold is the names on the router's ports, and the app reads those:
 
-- A recorder is matched to labels such as `REC-IN-01` and `REC-OUT-01-1`, a converter to `TRNX-IN-1A` and `TRNX-OUT-1A`, a monitor to a label carrying its room number, and a room switcher to an output named after its room.
-- When the labels point to cabling that is not set yet, the Devices page lists it at the top with one button to fill it all in. Nothing is saved until you choose that.
-- Each device's Edit panel says whether its settings match the labels, or offers what the labels say instead.
-- A device with no matching label is marked "To set" and has to be chosen by hand. So does the input a building feed arrives on at a room switcher, which no label on the router can show.
-
-Naming router ports after the device they go to is what makes this work.
-
-A device is added in one of three ways:
-
-| Added as | What it means |
-|---|---|
-| Room switcher or extra device | Shown as its own space and on the System map. Its outputs are traced back through the main router once its building feed is set. |
-| Main router | Replaces the current main router. |
-| Main switcher | Replaces the current main switcher. |
-| Recorder (HyperDeck) | Watched for recording status and disk space. See below. |
-| Converter (Teranex) | Watched for its conversion and input signal, and traced through. See below. |
-| Monitor (SmartView) | Tied to the router output that feeds it, and watched for which input it is on. See below. |
-| Display (Samsung) | The screen itself. Tied to the decoder or router output plugged into it, and watched for whether it is on. See below. |
-| Streaming encoder (Blackmagic) | Tied to the router output that feeds it, and watched for whether the stream is up. See below. |
-
-**One room switcher feeding another.** Where an output of one room switcher is cabled into an input of another, open the switcher that receives the cable on the Devices page. Under "Add a link", choose its input and the other switcher's output, then Add. From then on a path that reaches that input carries on through the other switcher to whatever it is showing, and both ends say what they are cabled to on the Ports page. An input holds one link; adding another for the same input replaces it. The × on a link removes it.
-
-### Streaming and recording on a room switcher
-
-A room switcher that is an ATEM with streaming built in, such as an ATEM Mini Pro, also reports:
-
-- Whether it is streaming, connecting or stopped, the service it is set up for, and the bitrate while live.
-- Whether it is recording, and whether a disk is attached.
-
-This shows on the room's tile and page for volunteers, on the Overview and room page for engineers, and on the Devices page. Changes are added to Recent changes.
-
-The state comes over the ATEM protocol on a second connection to that switcher, which only listens. The stream address and stream key are never read out of the switcher's state, so they are never sent to a browser.
-
-A stream that leaves through a separate encoder is not covered. A Resi encoder, for example, reports nothing on the local network.
-
-### Recorders
-
-A HyperDeck added on the Devices page is watched over its own protocol (TCP 9993):
-
-- Wherever its input appears in the app, the row says whether it is recording and how much disk time is left. Volunteers see this too.
-- A path that comes back from the recorder ends at "playback", so a screen on a recorder's output reads as that recorder playing back.
+- Nothing is filled in when a device is added, and nothing is suggested from the names on the router's ports. Record the cabling under Edit on the device's row.
 - The Devices page shows each recorder's model, name, disk and state.
 
-The app needs to know two things about each recorder's cabling: the router output it records from, and the router inputs it plays back on. When a recorder is added, these are guessed from router labels such as `REC-IN-01` and `REC-OUT-01-1`, and can be corrected on the Devices page.
+The app needs to know two things about each recorder's cabling: the router output it records from, and the router inputs it plays back on. A recorder is added with neither set. Record them on the Devices page. The app does not fill them in by itself, because labels differ from one building to the next.
 
 ### Converters
 
@@ -729,7 +724,7 @@ A Teranex added on the Devices page is watched over its own protocol (TCP 9800),
 
 This is the one place the app knows whether a picture is really present, because a Teranex reports it. Routers and switchers do not.
 
-The app needs each converter's cabling: the router outputs that feed its inputs, in order with SDI 1 first, and the router inputs it returns on. These are guessed from labels such as `TRNX-IN-1A` and `TRNX-OUT-1A` and can be corrected on the Devices page. A converter set to an input that is not cabled through the router, such as HDMI, ends the path there.
+The app needs each converter's cabling: the router outputs that feed its inputs, in order with SDI 1 first, and the router inputs it returns on. A converter is added with neither set. Record them on the Devices page. A converter set to an input that is not cabled through the router, such as HDMI, ends the path there.
 
 ### Monitors
 
@@ -741,7 +736,7 @@ A SmartView added on the Devices page is watched over its own protocol (TCP 9992
 - A SmartScope says what each of its two screens is set to show, such as waveform, vectorscope or audio meters. The Devices page and the System map show this as Screen A and Screen B, the names the unit uses.
 - A monitor that takes the connection and hangs up at once is shown as "Refusing the connection", not "Not answering". It is on the network and running, and will not talk to this app. Restart the monitor, or close other software connected to it. Blackmagic's protocol has no restart command, so this app cannot do it for you.
 
-The app needs to know which router outputs feed each monitor, in order with SDI 1 first. Where one output is cabled to both inputs of a monitor, such as a scope showing two views of the same picture, add that output twice. This is guessed from the monitor's name: a monitor named `MON-12` matches a router label such as `MON 12`. It can be set on the Devices page when there is no match.
+The app needs to know which router outputs feed each monitor, in order with SDI 1 first. Where one output is cabled to both inputs of a monitor, such as a scope showing two views of the same picture, add that output twice. A monitor is added with none set. Record them on the Devices page.
 
 What the recorder says about itself is shown too:
 
@@ -784,7 +779,7 @@ The HyperDeck protocol has a `reboot` command, and it is the one thing this app 
 
 A screen is anything a person looks at: a display, a TV, an LED wall, a projector or a monitor. The screen is where a path ends, and the device is the thing that has that screen. On the System map each screen is one box, with the device and its state on the line under it, as in "Lobby left, in standby".
 
-"Room screens" lists a screen as soon as it is tied to a router output on the Devices page. It does not have to be added to a Space first. A Space is still how screens are grouped for volunteers; a screen that is in one stays under that Space, and the rest are listed under the place they are in. A router output that nobody named is called after the screen it feeds.
+"Room screens" lists a screen as soon as it is tied to a router output on the Devices page. A screen is in the space where it is recorded as being; one whose place is in no space is listed under that place. A router output with nothing recorded on it is not a screen. It is drawn as cabling, with "Nothing recorded as plugged in".
 
 A screen that is not on the network, such as an LED wall behind a processor or a projector, is added on the Devices page under "Or add a screen that is not on the network": its kind, a name and where it is. The app asks it nothing and shows it as "Not watched", never as not answering. Its kind can be changed under Edit.
 
@@ -812,6 +807,27 @@ Record, play, stop and a change of clip or format show up at once. Time and spac
 
 The app traces paths through one main router and one main switcher. Spaces, presets and Normal service refer to the main router's port numbers, so replacing it usually means setting those up again.
 
+### A building without a main router or switcher
+
+The main router and the main switcher are each optional. The app works with both, with only a router, with only a switcher, or with neither.
+
+- **With neither**, it is a record: devices, screens, spaces, patch panels and the floor plan. It still watches the other devices, such as recorders, monitors, NDI units, displays and encoders.
+- **A screen can be on an output of any device.** On the Devices page, **Edit** on a screen and choose what is plugged into it: a router output, a main switcher output, a room switcher output, a recorder, a converter or an NDI decoder. A screen is a screen in its space whichever it is. On a switcher output, the space shows what that output is carrying.
+- **Without a router**, a picture is followed along the cables recorded on the Devices page, device to device, and the whole-system map draws those cables as lines, each with the output it leaves and the input it arrives on. Normal service and live changes are about router outputs, so they are not offered. Full patch and Cabling say so in one sentence. A device's **Edit** panel has no router port to choose, and still has its sockets.
+- **Without a switcher**, a path stops at the router. There are no cables between the two to record, and the Ports page lists only the router and any room switchers.
+- The status dots at the top show only the equipment there is.
+
+**To add one**, open **Devices** in Engineer view. A card at the top says which is missing. Enter its network address there and choose **Add a main router** or **Add a main switcher**. The app reads the device's greeting to check the address and sends nothing to it.
+
+**To remove one**, choose **Edit** on its row, then **Remove from the app**. You are asked to confirm, and told what goes with it:
+
+| Removing | Also clears | Keeps |
+|---|---|---|
+| The main router | The cables between it and the switcher, the router outputs and inputs set on each device, building feeds to room switchers, router port records and wall plate markings, the router ports on patch panel jacks, each space's sources and live changes, quick settings on the router, and Normal service | Every device and screen, the spaces, the patch panels and their jacks, the floor plan, the switcher and its records |
+| The main switcher | The cables between it and the router, its port records, quick settings on the switcher, and the switcher's half of Normal service | Everything else |
+
+Before anything is cleared, the files as they are are copied into a folder beside them, named `backup-` with the date and time and `before-removing-main-router` or `before-removing-main-switcher`. Nothing is sent to the device: the app only stops listening to it.
+
 ### NDI converters
 
 Without a sign-in, a Magewell Pro Convert added on the Devices page is shown with its status only:
@@ -830,7 +846,7 @@ Under **Magewell sign-in** on the Devices page, enter the user name and password
 - the name the unit was given, and its NDI name;
 - for a decoder, the source it is showing.
 
-An encoder's router output is found by itself where one router output is labelled with the encoder's name: `ENC-1` on the router and `ENC-01` on the unit are taken as the same name. Where no output, or more than one, carries the name, open the encoder on the Devices page and set **Fed by router output**. What is set there always wins. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder, and the encoder's router output says what the picture is. Where a decoder shows one of its own saved presets, the app looks up where that preset points and matches that. A match is made on the encoder's NDI name, the name it was given, or its network address. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
+An encoder's router output is recorded: open the encoder on the Devices page and set **Fed by router output**. The app does not match an encoder to a router label. With that set, a decoder can be followed back: the decoder says which source it is showing, the source is matched to an encoder, and the encoder's router output says what the picture is. Where a decoder shows one of its own saved presets, the app looks up where that preset points and matches that. A match is made on the encoder's NDI name, the name it was given, or its network address. A decoder showing something that is not one of your encoders, such as a presentation computer, is shown with the source's name and goes no further.
 
 **An encoder is a pass-through, not a screen.** The router output that feeds an encoder is carried over the network to every decoder showing it, and those decoders are the displays. So:
 
@@ -856,16 +872,60 @@ NDI devices are usually on their own network. To find them, enter that network's
 
 ### Spaces
 
-Spaces are the rooms volunteers see, each with its screens and quick settings. An engineer sets them up in the app, under **Spaces** in the Engineer menu:
+A space is a room. It holds what is recorded as being there: screens, other equipment, wall plates and patch panels. An engineer sets spaces up in the app, under **Spaces** in the Engineer menu:
 
-- Rename a space, reorder spaces, add a new one or delete one.
-- Add any router output to a space as a screen, or remove one.
+- Rename a space, reorder spaces, add a new one or delete one. Renaming a space renames the room, so every place recorded in it follows.
+- See what is in each space: its screens and where pictures end up, the equipment there, the cabling that ends there with nothing recorded on it, and its patch panels.
 - Delete a quick setting, and choose whether a space asks before changing.
 - Choose what volunteers can see: each space has a "Volunteers can see this space" box, and a section at the bottom covers rooms with their own switcher, the floor plan, and the router and switcher pins on it. Engineers always see everything.
+
+**One output, one place.** A router output is one cable, so it is recorded as going to one thing: the switcher, a recorder, an encoder, a converter, a monitor or a screen. Recording a second device on an output that already goes somewhere is refused, with **Move the cable here** to take it off the other device. If a saved setup already has two devices on one output, the Devices page lists it at the top, and that output is in no space and cannot be changed by volunteers until one of the two is taken off. A distribution amplifier, which is how one output really reaches two places, is not a device the app knows yet.
+
+**A screen is in a space because of where it is.** Nothing is added to a space by hand. On the Devices page, open a screen (or add one), choose its space under **Where it is**, and choose the router output that feeds it. It then appears in that space for volunteers. A recorder or an encoder shows in its space the same way, to watch only. A router output with nothing recorded on it is only cabling and is in no space.
+
+**Moving from an older version.** Before version 1.24 a space was a list of router outputs picked by hand, and rooms were a second list. The first time a newer version starts, it moves that setup once:
+
+- Each output that was in a space, and has nothing recorded on it, becomes a screen recorded in that space, of the kind "Other screen", with no name. It is shown, but volunteers cannot change it on the live system until an Engineer has named it on the Devices page: an output that was only in a list may not be a screen at all. If it is really something else, record that device on the output and the unnamed screen is removed.
+- An output that already has a device recorded on it shows in the space where that device is. A recorder in the rack shows under the rack's space, not under a space it was listed in before.
+- Every room becomes a space, hidden from volunteers until you show it.
+- Quick settings, Normal service, teams and the order of screens are kept.
+
+The files as they were are kept beside the new ones as `spaces.before-rooms.json`, `venue.before-rooms.json` and `prefs.before-rooms.json`. The log says how many of each there were.
 
 Changes are saved on the server in `spaces.json` (and `prefs.json` for the visibility choices) as they are made, and every open copy of the app picks them up, including the Volunteer view. Quick settings saved from a space's page are stored there too, so they survive a reload.
 
 A new install has no spaces. Volunteers see "No spaces yet" until an engineer adds the first one.
+
+### Backups
+
+On the **Spaces** page, **Backups** is where an Engineer copies everything the app has recorded, and puts a copy back.
+
+- **Back up now** makes a backup straight away.
+- **The list** shows each backup: when it was made, why (by hand, scheduled, before a reset, before a main router or switcher was removed, before a backup was put back) and what it holds.
+- **Put back** replaces the setup as it is now with what a backup holds. The setup as it is now is backed up first, so putting one back can itself be undone. You type RESTORE to confirm, and the app starts itself again. The Engineer PIN in use now stays; the backup's own PIN comes back only when no PIN is set now. Team PINs come from the backup.
+- **Delete** removes one backup, after asking.
+- **Backing up on a schedule**: never, every day, or every week on a day, at a time you set. The app makes the backup itself, by the clock of the computer it runs on, so no scheduled task is needed. If the app was not running at that time it makes the backup when it next starts. When nothing has changed since the last backup, that one is skipped.
+- **Scheduled backups to keep** is a rolling number, 14 unless changed. When a new scheduled backup takes the count past it, the oldest scheduled ones are removed. Backups made by hand, before a reset, before a removal, or before a backup was put back are never removed this way.
+
+A backup is a folder named `backup-<date>-<time>-<why>` beside the app's other files. It holds the PINs in scrambled form and any stored device sign-ins, so treat the data folder as private. To keep a copy somewhere else, copy those folders; a folder copied back beside the others shows in the list again. The schedule is kept in `backup-plan.json`, which is not part of a backup. Nothing here is sent to any device.
+
+### Starting over
+
+At the bottom of the **Spaces** page, **Start over** clears what the app has recorded so a setup can be built again from nothing. It is for an Engineer, and there are three levels:
+
+| Level | Clears | Keeps |
+|---|---|---|
+| Spaces and teams | Spaces, teams, quick settings, Normal service, floor plan pins | Devices, ties, cabling, ports, patch panels |
+| Everything recorded | All of that, and every device except a main router and main switcher, the ties, cabling, port records, plate lists, patch panels, the floor plan, stored Magewell sign-ins and the label history | A main router or switcher that is in the app, the Engineer PIN, update and lock settings |
+| Factory reset | Everything, including any main router and switcher and the Engineer PIN | Nothing. The app opens at first-time setup, on the computer it runs on |
+
+Choose a level and the page lists what will be cleared, with counts. Type RESET and choose **Clear and start again**. The app then starts itself again, which takes a few seconds.
+
+- **A copy is made first, every time.** Every data file is copied into a folder named `backup-<date>-<time>-before-reset` beside the app's other files, and checked, before anything is cleared. To undo a reset, choose **Put back** on that backup under **Backups**.
+- **Nothing is sent to any device.** A reset only forgets what was recorded here. Router labels, routes and locks are not touched.
+- Addresses typed on the command line when the app is started are only used when nothing is set up yet. After a factory reset that is the case again, so a start with typed addresses sets the app up with them.
+
+A single device is removed on the **Devices** page: **Edit** on its row, then **Remove from the app**. The main router and the main switcher are removed the same way, and a backup is made first.
 
 ## Normal service and the floor plan
 
@@ -879,10 +939,10 @@ Both are saved as local files next to the server (`normal-service.json`, `floor.
 `capture.js` reads the devices once and writes `venue-snapshot.html`, a copy of the app with that snapshot inside it. It can be opened or shared without the server:
 
 ```powershell
-node capture.js <router-ip> <switcher-ip>
+node capture.js
 ```
 
-The addresses can be left off when `venue.json` already holds them. Opened this way the page behaves like a sandbox on that snapshot.
+It reads the main router and main switcher saved in `venue.json`. A building with only one of them, or with neither, still gets a snapshot of what is recorded. If nothing is set up yet, give the addresses after the command: `node capture.js <router-ip> <switcher-ip>`. Opened this way the page behaves like a sandbox on that snapshot.
 
 Recorders, converters, monitors and NDI converters are in the snapshot too: where each one is and which router ports it is on, so the whole-system map is complete. They are not asked for anything when the snapshot is taken, so it has no status for them, and it holds no device addresses.
 
@@ -897,6 +957,7 @@ npm test
 The tests need no hardware and take a few seconds. They run on every pull request, on Windows, Mac and Linux.
 
 - **The server** is started for real against pretend devices on the same computer (`test/pretend-hub.js` speaks the Videohub protocol). There is no pretend ATEM, so the server is handed a stand-in for the switcher library (`test/stand-in-atem.js`) that records every call made on it. The tests check what it reads, what it saves, who is refused, and exactly what it sends when an engineer renames ports: label blocks only to the router, an input's name only to the switcher, never a route or any other setting.
+- **Cables** (`test/cables.test.js`): older records read as cables, recording and removing a cable on the server, and following a picture along cables that do not pass through a router.
 - **The page's logic** is loaded outside a browser on a small made-up venue (`test/fixture.js`): following a picture back to its source, the naming standard, cabling read from labels, the whole-system view, sorting, and the spreadsheet round trip.
 
 A device address in `venue.json` may carry a port, as in `127.0.0.1:19990`. That exists so the tests can reach their pretend devices; real devices use the standard port and need none.
@@ -912,6 +973,7 @@ A device address in `venue.json` may carry a port, as in `127.0.0.1:19990`. That
 | `atem-read.js` | Reads the ATEM's mix state once, used by `capture.js` |
 | `venue.example.json` | The shape of `venue.json`, with made-up addresses |
 | `data-dir.js` | Says where the setup files are kept |
+| `device-kinds.js` | What the app knows about each kind of device, and the one shape a cable is read in. Used by the server and by the page |
 | `deploy/` | Install scripts for Windows and Mac, and what builds the installers |
 | `.github/workflows/package.yml` | Builds and tests the installers |
 
@@ -929,7 +991,15 @@ Created on each computer and not tracked: `venue.json`, `spaces.json`, `prefs.js
 - **Streaming encoder state** comes from the Streaming Encoder Control REST API, two read-only questions.
 - **Mix state** (what is on each M/E, and which keys are on air) comes from the ATEM's own protocol through the [atem-connection](https://www.npmjs.com/package/atem-connection) library.
 
+### Adding a device from another maker
+
+Everything the app needs to know about one kind of device is in `device-kinds.js`: its name, its inputs, its outputs, what an output is carrying, and whether it is answering. The cables, the path, the map and the Devices page work from that and nothing else. A device from another maker needs a kind there, and in `server.js` the code that listens to it, listed in `WATCH`. Only Blackmagic and Magewell devices and screens have a kind today.
+
 ## Known limits
+
+- With a main router, the whole-system map is drawn round the router. A cable that does not go through the router is a solid line with its output and input on it. Between the two sides of the map it runs under the router, so a map with many such cables grows tall.
+- The path card follows what each device says at that moment. It does not show Normal service, and a screen is not changed from it.
+- A device that lists no ports of its own, such as a converter or a monitor, has numbered sockets ("SDI 1", "Output 2"), not the names printed on its back.
 
 - Without a Magewell sign-in, NDI is status only: the app shows that a Magewell converter is there, not what it is sending or showing. With one, a decoder is followed to the encoder it is showing, by the encoder's NDI name. Other NDI sources, such as a presentation computer, are not shown at all.
 - It cannot tell whether a picture is actually present, only how things are routed. The exception is the input of a Teranex converter.
@@ -939,7 +1009,7 @@ Created on each computer and not tracked: `venue.json`, `spaces.json`, `prefs.js
 - One floor plan only.
 - Plumbing stops at a switcher mix; it does not draw the inputs available to that mix.
 - The whole-map overview still has fixed columns, so it shows a room switcher only in its own view. The full chain appears once a screen or output is selected.
-- A feed from one room switcher into another is not followed.
+- A feed from one room switcher into another is followed by **Follow a picture**, and not in a room switcher's own view.
 - It has not been observed reacting to a route change made on the hardware during a service.
 
 ## Licence

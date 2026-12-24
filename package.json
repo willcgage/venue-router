@@ -1,13 +1,13 @@
 {
   "name": "venue-router",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "description": "Routing console that watches a Blackmagic Videohub, ATEM and the devices around them",
   "private": true,
   "license": "MIT",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/server.test.js test/page.test.js"
+    "test": "node --test test/server.test.js test/page.test.js test/optional.test.js test/cables.test.js"
   },
   "type": "commonjs",
   "engines": {

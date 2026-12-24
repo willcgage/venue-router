@@ -48,10 +48,9 @@ test('the standard name follows where the cable goes', () => {
     assert.equal(needsRename(rows, no), false);
   }
 
-  // Which ports are on a wall plate is worked out from the labels until someone says otherwise:
-  // a port already named after its plate, or one carrying its own port number
+  // Which ports are on a wall plate is the list an Engineer saved, and nothing else
   assert.equal(p.portsText(p.platePorts('in')), '3-4, 6, 10-16');
-  assert.equal(p.portsText(p.platePorts('out')), '8, 10-16');
+  assert.equal(p.portsText(p.platePorts('out')), '8, 11-16');
 
   // On a wall plate: the equipment and the plate, in the order the signal travels. An input reads equipment then
   // plate; an output reads plate then equipment. With nothing known to be plugged in, the plate alone
@@ -121,25 +120,37 @@ test('an engineer can say which ports have wall plates', () => {
   assert.equal(p.portsText(p.parsePorts('camera, stage', 120)), '');
 });
 
-test('a plate with something recorded on it is a named port', () => {
+test('a port is unnamed only when its label is empty, and a plate is called by what is recorded on it', () => {
   const p = loadPage(fixture.snapshot());
   assert.equal(p.plainIn('RTR-IN-6'), false);
   assert.equal(p.inName(5), 'Handheld camera');
-  assert.equal(p.plainIn('RTR-IN-10'), true);
-  assert.equal(p.plainOut('RTR-OUT-12'), true);
-  assert.equal(p.plainOut('SW IN 4'), true);
+  assert.equal(p.plainIn('RTR-IN-10'), false, 'a plate marking is a name: the port is cabling, not unnamed');
+  assert.equal(p.plainOut('RTR-OUT-12'), false);
+  // Unnamed means empty. Wording is never read as a placeholder, and a plate marking counts only in the pattern the Engineer set
+  assert.equal(p.plainOut('SW IN 4'), false);
+  assert.equal(p.plainOut('Output 12'), false);
+  assert.equal(p.plainIn('Input 3'), false);
+  assert.equal(p.plainOut(''), true);
+  assert.equal(p.plainIn('  '), true);
+  const none = fixture.snapshot(); none.ports.plates = { in: '', out: '' };
+  const q = loadPage(none);
+  assert.equal(q.plainOut('RTR-OUT-12'), false, 'with no plate pattern set, no wording is read as a plate');
+  assert.equal(q.plainOut(''), true);
 });
 
-test('cabling is read from the router labels', () => {
+test('cabling is never worked out from the wording of a label', () => {
+  // The fixture's router has outputs named REC-IN-01 and TRNX-IN-1A, and a recorder and a converter with nothing set
   const unset = loadPage(fixture.snapshot({ deviceLinks: false }));
-  const rec = plain(unset.devRows().filter(r => r.id === 'rec-1')[0].sug), conv = plain(unset.devRows().filter(r => r.id === 'conv-1')[0].sug);
-  assert.equal(rec.fresh, true);
-  assert.deepEqual(rec.posts, [{ action: 'deck-feed', id: 'rec-1', port: 4 }, { action: 'deck-ret-add', id: 'rec-1', port: 6 }]);
-  assert.deepEqual(conv.posts, [{ action: 'conv-link', id: 'conv-1', list: 'feeds', op: 'add', port: 5 }, { action: 'conv-link', id: 'conv-1', list: 'returns', op: 'add', port: 7 }]);
-
-  const set = loadPage(fixture.snapshot());
-  assert.equal(set.devRows().filter(r => r.id === 'rec-1')[0].sug.match, true);
-  assert.equal(set.devRows().filter(r => r.id === 'conv-1')[0].sug.match, true);
+  const rec = unset.devRows().filter(r => r.id === 'rec-1')[0], conv = unset.devRows().filter(r => r.id === 'conv-1')[0];
+  assert.equal(rec.sug, null);
+  assert.equal(conv.sug, null);
+  assert.equal(rec.unset, true, 'it is shown as still to set, not filled in');
+  // A label is shown as it is: a number someone typed in front of a name is part of the name
+  assert.equal(unset.clean('91: Side screen'), '91: Side screen');
+  assert.equal(unset.clean('RTR-OUT-12 Side screen'), 'Side screen', 'the plate marking set on the Ports page is taken off');
+  assert.equal(unset.clean('RTR-OUT-12'), 'RTR-OUT-12');
+  const none = fixture.snapshot(); none.ports.plates = { in: '', out: '' };
+  assert.equal(loadPage(none).clean('RTR-OUT-12 Side screen'), 'RTR-OUT-12 Side screen', 'with no marking set, nothing is taken off');
 });
 
 test('the whole-system view has every device in it', () => {
@@ -542,7 +553,7 @@ test('a signed-in decoder is followed to the encoder it is showing, and on to th
   assert.ok(!plain(off.findings()).some(f => /Magewell/.test(f.t)));
 });
 
-test('an encoder with no router output set is found by its name on a router output', () => {
+test('an encoder is fed by the router output set for it, and is never matched to a label', () => {
   const snap = fixture.snapshot();
   snap.rtr.outL[4] = 'TX 1';            // the router writes it one way
   snap.rtr.outL[5] = 'RTR-OUT-6 TX-2';  // or after a plate name
@@ -556,21 +567,19 @@ test('an encoder with no router output set is found by its name on a router outp
   ];
   const p = loadPage({ ...snap, ndis, mwSignIn: true });
   const n = p.ndis();
-  assert.deepEqual(plain(p.ndiFeed(n[0])), { o: 4, by: 'label' }, 'TX-01 on the unit is TX 1 on the router');
-  assert.deepEqual(plain(p.ndiFeed(n[1])), { o: 5, by: 'label' });
-  assert.equal(p.ndiFeed(n[2]), null, 'two outputs carry the name, so neither is chosen');
+  assert.equal(p.ndiFeed(n[0]), null, 'an output labelled with its name is not taken to be its feed');
+  assert.equal(p.ndiFeed(n[1]), null);
+  assert.equal(p.ndiFeed(n[2]), null);
   assert.deepEqual(plain(p.ndiFeed(n[3])), { o: 7, by: 'set' }, 'what was set on the Devices page always wins');
   assert.equal(p.ndiFeed(n[4]), null, 'a decoder is not fed by the router');
-  // The decoder is followed through the encoder that was found by its label
-  assert.deepEqual(plain(p.ndiLines(n[4])), ['Showing "P1"', 'That is ENC-A, fed by router out 5 (by its label on the router)', 'Picture: ' + p.describe(4).title]);
-  assert.match(p.ndiLines(n[2])[1], /not set, and no one router output is labelled with its name/);
+  assert.match(p.ndiLines(n[2])[1], /is not set\. Set it on the Devices page/);
 });
 
 test('an encoder is a pass-through, and the decoders showing it are listed as decoders', () => {
   const snap = fixture.snapshot();
   snap.rtr.outL[12] = 'TX 1';
   const ndis = [
-    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', feed: null, up: true, from: null },
+    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', feed: 12, up: true, from: null },
     { id: 'ndi-2', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-B', ndiName: 'TX-02', feed: 13, up: true, from: null },
     { id: 'ndi-3', place: 'Office', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-B', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
     { id: 'ndi-4', place: 'Atrium', name: 'Atrium left', signIn: 'ok', kind: 'decoder', unit: 'DEC-A', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
@@ -578,7 +587,7 @@ test('an encoder is a pass-through, and the decoders showing it are listed as de
   ];
   const p = loadPage({ ...snap, ndis, mwSignIn: true });
   const n = p.ndis();
-  assert.equal(p.ndiOut(12).id, 'ndi-1', 'found by its label');
+  assert.equal(p.ndiOut(12).id, 'ndi-1');
   assert.equal(p.ndiOut(13).id, 'ndi-2', 'set by hand');
   assert.equal(p.ndiOut(6), null);
   assert.deepEqual(plain(p.ndiShownOn(n[0])).map(x => x.id), ['ndi-3', 'ndi-4']);
@@ -602,7 +611,7 @@ test('an encoder is a pass-through, and the decoders showing it are listed as de
   const none = plain(p.chainBoxes(p.trace(13), { d: 13 })).slice(-1)[0];
   assert.deepEqual([none.title, none.lines], ['No decoder', ['No decoder is showing this encoder']]);
   // An ordinary screen is still a screen
-  assert.match(plain(p.chainBoxes(p.trace(6), { d: 6 })).slice(-1)[0].tag, /Screen$/);
+  assert.match(plain(p.chainBoxes(p.trace(6), { d: 6 })).slice(-1)[0].tag, /Other screen$/);
   assert.equal(p.ndiUnder(6, false), '');
   assert.match(p.ndiUnder(12, false), /shown on 2 decoders/);
 
@@ -616,8 +625,8 @@ test('both maps run on past an encoder to the displays showing it', () => {
   snap.rtr.outL[13] = 'TX 2';
   snap.spaces = [{ id: 'net', name: 'Network feeds', dests: [12, 13, 6], confirm: false, hidden: false, modes: [] }];
   const ndis = [
-    { id: 'ndi-1', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', model: 'Pro Convert SDI TX', fw: '1.0', feed: null, up: true, from: null },
-    { id: 'ndi-2', place: 'Rack', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-B', ndiName: 'TX-02', feed: null, up: true, from: null },
+    { id: 'ndi-1', place: 'Network feeds', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-A', ndiName: 'TX-01', model: 'Pro Convert SDI TX', fw: '1.0', feed: 12, up: true, from: null },
+    { id: 'ndi-2', place: 'Network feeds', name: '', signIn: 'ok', kind: 'encoder', unit: 'ENC-B', ndiName: 'TX-02', feed: 13, up: true, from: null },
     { id: 'ndi-3', place: 'Office', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-B', source: 'P1', sourceNdi: false, up: true, from: 'ndi-1' },
     { id: 'ndi-4', place: 'Atrium', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-A', source: 'P1', sourceNdi: false, up: false, from: 'ndi-1' },
     { id: 'ndi-5', place: 'Gym', name: '', signIn: 'ok', kind: 'decoder', unit: 'DEC-C', source: 'LAPTOP (Slides)', sourceNdi: true, up: true, from: null },
@@ -637,12 +646,12 @@ test('both maps run on past an encoder to the displays showing it', () => {
   assert.equal(rows[0].c.r2.key, rows[1].c.r2.key, 'both displays hang off the one router output');
   // The path for one display ends at that display
   const end = plain(p.chainBoxes(p.trace(12), { d: 12, ndi: 'ndi-4' })).slice(-2);
-  assert.deepEqual(end.map(b => [b.tag, b.title, !!b.warn]), [['Rack · NDI encoder', 'ENC-A', false], ['Atrium · Display', 'DEC-A', true]]);
+  assert.deepEqual(end.map(b => [b.tag, b.title, !!b.warn]), [['Network feeds · NDI encoder', 'ENC-A', false], ['Atrium · Display', 'DEC-A', true]]);
 
   // Whole system: each encoder is a box fed by the router, with its displays one step beyond it
   const m = plain(p.sysModel());
   const enc = m.R.find(b => b.key === 'sys:ndi-1');
-  assert.deepEqual([enc.tag, enc.title, enc.feed, enc.lines], ['Rack · NDI encoder', 'ENC-A', 'Out 13', ['Sends as "TX-01"', 'Carrying ' + picture, 'Shown on 2 decoders']]);
+  assert.deepEqual([enc.tag, enc.title, enc.feed, enc.lines], ['Network feeds · NDI encoder', 'ENC-A', 'Out 13', ['Sends as "TX-01"', 'Carrying ' + picture, 'Shown on 2 decoders']]);
   assert.deepEqual(enc.kids.map(k => [k.key, k.tag, k.title, k.lines]), [
     ['sys:ndi-3', 'Office · Display', 'DEC-B', [picture]], ['sys:ndi-4', 'Atrium · Display', 'DEC-A', [picture]],
   ]);
@@ -713,7 +722,7 @@ test('places already in use are offered, and a near miss or a wrong plate number
   reg.rtr.out[12] = { room: '', want: 'Side screen' };
   const p = loadPage({ ...snap, ports: reg, panels: [{ id: 'a', name: 'P', place: 'Rack', jacks: [] }] });
 
-  assert.deepEqual(plain(p.placeList()), ['Front Desk', 'Main Hall', 'Main Hall Booth', 'Rack']);
+  assert.deepEqual(plain(p.placeList()), ['Front Desk', 'Lobby', 'Main Hall', 'Main Hall Booth', 'Rack']);
   assert.equal(p.placeMatch('Main Hall'), null, 'already spelled as in use');
   assert.deepEqual(plain(p.placeMatch('main  hall')), { same: 'Main Hall' });
   assert.deepEqual(plain(p.placeMatch('Front-Desk')), { same: 'Front Desk' });
@@ -793,6 +802,7 @@ test('filling in a run on the cabling page writes to the port register and the p
     { label: 'VID-2', to: '', patch: { dir: 'out', port: 12 } },
   ] }];
   const reg = fixture.ports();
+  reg.plates.outOn = '8, 10-16';
   reg.rtr.out = { 9: { room: 'Balcony', connected: 'Old screen', status: 'fault', notes: 'keep me', want: 'RTR-OUT-10 Balcony' } };
   const p = loadPage({ ...fixture.snapshot(), ports: reg, panels });
   const d = plain(p.cabDraftFor('out', 9));
@@ -826,7 +836,8 @@ test('a place is a room picked from a list and a location inside it, kept as one
   reg.rtr.out = { 6: { room: 'Main hall FOH' }, 7: { room: 'Main hall, stage left' }, 8: { room: 'Main hall' }, 9: { room: 'Mainly storage' }, 10: { room: 'Annex B booth' } };
   const prefs = { hideRooms: [], hideFloor: false, hideGear: false, roomNames: ['Main hall', 'Annex', 'Annex B'] };
   const p = loadPage({ ...snap, ports: reg, prefs });
-  assert.deepEqual(plain(p.roomList()), ['Annex', 'Annex B', 'Main hall']);
+  // The rooms are the Spaces; a list of rooms from before the two were one is still honoured
+  assert.deepEqual(plain(p.roomList()), ['Annex', 'Annex B', 'Lobby', 'Main hall']);
   assert.deepEqual(plain(p.placeSplit('Main hall FOH')), { room: 'Main hall', loc: 'FOH' });
   assert.deepEqual(plain(p.placeSplit('main hall, stage left')), { room: 'Main hall', loc: 'stage left' });
   assert.deepEqual(plain(p.placeSplit('Main hall')), { room: 'Main hall', loc: '' });
@@ -840,12 +851,12 @@ test('a place is a room picked from a list and a location inside it, kept as one
   // Locations already in use in a room are offered, and places in no room are listed to be fixed
   assert.deepEqual(plain(p.roomLocs('Main hall')), ['FOH', 'stage left']);
   assert.deepEqual(plain(p.placesAdrift()), ['Mainly storage', 'Rack']);
-  assert.match(p.roomsCardHtml(), /2 places in use are not in a room on this list: Mainly storage, Rack\./);
-  // Until a list is saved, one is worked out: the spaces, and places in use that are not a spot inside another place
+  assert.match(p.roomsCardHtml(), /Places that are in no space/);
+  assert.match(p.roomsCardHtml(), /data-act="room-make" data-r="Mainly storage"/);
+  // With no older list, the Spaces alone are the rooms: nothing is worked out from the places in use
   const fresh = loadPage({ ...snap, ports: reg });
-  assert.deepEqual(plain(fresh.roomList()), ['Annex B booth', 'Lobby', 'Main hall', 'Mainly storage', 'Rack']);
-  assert.deepEqual(plain(fresh.placeSplit('Main hall FOH')), { room: 'Main hall', loc: 'FOH' });
-  assert.match(fresh.roomsCardHtml(), /Worked out from the spaces and the places in use/);
+  assert.deepEqual(plain(fresh.roomList()), ['Lobby']);
+  assert.deepEqual(plain(fresh.placeSplit('Main hall FOH')), { room: '', loc: 'Main hall FOH' });
 });
 
 test('a room can be placed on the floor plan, and stands for everything recorded in it', () => {
@@ -862,11 +873,11 @@ test('a room can be placed on the floor plan, and stands for everything recorded
   // What is in a room, by location, with no location last
   const hall = plain(p.roomContents('Main hall'));
   assert.deepEqual(hall.map(g => g.loc), ['FOH', 'stage', '']);
-  assert.deepEqual(hall[0].items.map(i => [i.kind, i.label]), [['device', 'FOH scope'], ['screen', 'Booth monitor']]);
+  assert.deepEqual(hall[0].items.map(i => [i.kind, i.label]), [['device', 'FOH scope'], ['port', 'Booth monitor']]);
   assert.deepEqual(hall[1].items.map(i => [i.kind, i.label, i.sub]), [['port', 'Stage camera', 'Router in 9']]);
-  assert.equal(hall[2].items[0].sub, 'Router out 11');
+  assert.equal(hall[2].items[0].sub, 'Router out 11, nothing recorded as plugged in');
   // The rack holds the core, the recorder and converter, and the patch panel
-  assert.deepEqual(plain(p.roomContents('Rack'))[0].items.map(i => i.label), ['Router', 'Switcher', 'REC-A', 'CONV-A', 'Video patch A']);
+  assert.deepEqual(plain(p.roomContents('Rack'))[0].items.map(i => i.label), ['Router', 'Switcher', 'REC-A', 'CONV-A', 'Video patch A', 'REC-IN-01']);
   // A space named after the room puts its screens there; one with a location recorded appears once, under it
   const lobby = plain(p.roomContents('Lobby'));
   assert.deepEqual(lobby.map(g => [g.loc, g.items.map(i => i.d)]), [['north wall', [6]], ['', [7, 8]]]);
@@ -1147,16 +1158,17 @@ test('a wall plate port is named for the equipment and the plate, in the order t
   assert.equal(q.offPlate('Stage camera', 'RTR-IN-4'), 'Stage camera');
 });
 
-test('the list of plate ports is saved before a rename could take the plate out of a label', () => {
-  // Nothing saved: the list is worked out from labels, so it is frozen as it stands
+test('a port has a wall plate only when an Engineer listed it', () => {
   const p = loadPage(fixture.snapshot());
-  assert.deepEqual(plain(p.plateFreeze()), { plates: { inOn: '3-4, 6, 10-16', outOn: '8, 10-16' } });
-  // Already saved by an engineer: nothing to do
+  assert.equal(p.portsText(p.platePorts('out')), '8, 11-16');
+  // A marking is set but no ports are listed: no port has a plate, whatever the labels say
   const reg = fixture.ports();
-  reg.plates.inOn = '3-4'; reg.plates.outOn = 'none';
-  assert.equal(loadPage({ ...fixture.snapshot(), ports: reg }).plateFreeze(), null);
-  // The standard is off: nothing to do
-  assert.equal(loadPage(fixture.snapshot({ withPorts: false })).plateFreeze(), null);
+  delete reg.plates.inOn; delete reg.plates.outOn;
+  const q = loadPage({ ...fixture.snapshot(), ports: reg });
+  assert.equal(q.portsText(q.platePorts('in')), '');
+  assert.equal(q.portsText(q.platePorts('out')), '');
+  assert.equal(q.plateName('out', 12), '', 'a label that looks like a plate marking does not make one');
+  assert.equal(q.cabRuns('out')[12].plate, '');
 });
 
 test('equipment with more than one output says which one, and a router name over 40 characters is flagged', () => {
@@ -1225,7 +1237,7 @@ test('a router output that feeds the switcher or a converter is not drawn as a s
   assert.equal(cv.lines[0], 'Takes this feed in');
   assert.equal(p.outEndName(5), cv.title);
   // A real screen is still a screen, and "is showing" is kept for it
-  assert.match(plain(p.chainBoxes(p.trace(7), { d: 7 })).slice(-1)[0].tag, /Screen$/);
+  assert.match(plain(p.chainBoxes(p.trace(7), { d: 7 })).slice(-1)[0].tag, /^Lobby · Other screen$/);
   assert.equal(p.outEndName(7), null);
 });
 
@@ -1373,19 +1385,161 @@ test('anything a person looks at is a screen: listed in Room screens without a S
   assert.equal(row(free[0]).g, 'Booth');
   // Two screens on one output are both named
   assert.equal(row(free[1]).sub, 'Stage wall; Stage TV');
-  // One that is in a Space stays in its Space, once, and gains the screen's name
+  // Where a screen is recorded decides its Space: this one is on an output that used to be listed in a Space by hand
   assert.equal(rows.filter(r => r.d === inSpace).length, 1);
-  assert.equal(row(inSpace).g, snap.spaces[0].name);
+  assert.equal(row(inSpace).g, 'Hall');
   assert.equal(row(inSpace).sub, 'Hall projector');
   // The Overview lists the screens no Space holds, so an Engineer can see what volunteers have not been given
-  assert.deepEqual(plain(p.looseScreens()).map(x => x[0]), [free[0], free[1]].sort((a, b) => a - b));
+  assert.deepEqual(plain(p.looseScreens()).map(x => x[0]).sort((a, b) => a - b), [free[0], free[1], inSpace].sort((a, b) => a - b));
   assert.match(p.looseScreensHtml(), /Screens not in a space/);
   assert.match(p.looseScreensHtml(), /MV-A, in standby/);
-  assert.equal(p.looseScreensHtml().includes('Hall projector'), false);
+  assert.equal(p.looseScreensHtml().includes('Hall projector'), true, 'Hall is not a Space, so the projector there is in none');
   // An output nobody named is called after the screen on it, and the screen is then not named twice
   const q = loadPage(Object.assign({}, snap, { disps: [Object.assign({}, snap.disps[0], { feed: free[2] })], rtr: Object.assign({}, snap.rtr, { outL: snap.rtr.outL.map((l, o) => o === free[2] ? 'RTR-OUT-' + (o + 1) : l) }) }));
   assert.equal(q.outName(free[2]), 'MV-A');
   assert.deepEqual(plain(q.outScreens(free[2])), ['In standby']);
   const dev = plain(p.devRows()).filter(r => r.id === 'disp-2')[0];
   assert.deepEqual([dev.role, dev.model, dev.ip, dev.up], ['LED wall', 'Not on the network', '', null]);
+});
+
+test('the Spaces page says which screen is on a router output, by kind and name', () => {
+  const snap = fixture.snapshot({ deviceLinks: true });
+  const inSpace = snap.spaces[0].dests[0];
+  const free = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].filter(o => !snap.spaces.some(g => g.dests.includes(o)));
+  snap.mons = [];
+  snap.disps = [
+    { id: 'disp-1', kind: 'tv', place: 'Booth', name: '', unit: 'Wall-1', ip: '10.0.0.61', from: null, feed: free[0], power: 'standby', up: true },
+    { id: 'disp-2', kind: 'other', place: 'Stage', name: '', ip: '', from: null, feed: free[1], power: null, up: null },
+    { id: 'disp-3', kind: 'projector', place: 'Hall', name: 'Hall projector', ip: '', from: null, feed: inSpace, power: null, up: null }];
+  const p = loadPage(snap);
+  assert.equal(p.outDevices(free[0]), 'TV Wall-1');
+  assert.equal(p.outDevices(free[1]), 'Screen', 'a screen nothing else is known about is said by its kind');
+  assert.equal(p.outDevices(snap.spaces[0].dests[1]), 'Screen', 'an output moved over from an old Space, with nothing else known about it');
+  assert.equal(p.outDevices(inSpace), 'Projector Hall projector');
+  assert.equal(p.outDevices(free[2]), '');
+  assert.equal(p.dispKind({ kind: 'other' }), 'Other screen');
+});
+
+test('a Space is a room: it shows what is recorded as being there, and an output with no device is only cabling', () => {
+  const snap = fixture.snapshot(), reg = fixture.ports();
+  snap.spaces = [
+    { id: 'hall', name: 'Hall', order: [11, 9], confirm: false, hidden: false, modes: [] },
+    { id: 'annex', name: 'Hall Annex', order: [], confirm: false, hidden: true, modes: [] }];
+  snap.mons = [{ id: 'mon-1', name: 'Booth scope', place: 'Hall booth', feeds: [9], input: null, up: true }];
+  snap.disps = [
+    { id: 'disp-1', kind: 'tv', place: 'Hall', name: 'Side TV', ip: '', from: null, feed: 11, power: null, up: null },
+    { id: 'disp-2', kind: 'projector', place: 'Hall Annex', name: 'Annex projector', ip: '', from: null, feed: 10, power: null, up: null },
+    { id: 'disp-3', kind: 'tv', place: 'Hall foyer', name: 'Foyer TV', ip: '', from: 'ndi-9', feed: null, power: null, up: null },
+    { id: 'disp-4', kind: 'tv', place: 'Shed', name: 'Shed TV', ip: '', from: null, feed: 12, power: null, up: null }];
+  reg.rtr.out = { 13: { room: 'Hall stage left' }, 14: { room: 'Hall stage right', connected: 'Confidence monitor' } };
+  const p = loadPage({ ...snap, ports: reg });
+  const hall = p.grp('hall'), annex = p.grp('annex');
+  // Screens come from where they are recorded, in the order saved for the Space. The longest room name wins.
+  assert.deepEqual(plain(hall.dests), [11, 9]);
+  assert.deepEqual(plain(annex.dests), [10]);
+  assert.equal(p.groupOf(12), undefined, 'a screen whose place is in no Space is in none');
+  assert.equal(p.groupOf(13), undefined, 'a router output with only a place recorded is cabling, not a screen');
+  const t = plain(p.spaceThings(hall));
+  // A screen that is not on a router output is a screen all the same, listed after the ones that are
+  assert.deepEqual(t.ends.map(x => x.d), [11, 9, -1]);
+  assert.match(t.ends[0].text, /TV Side TV · router out 12$/);
+  assert.equal(t.ends[2].text, 'Foyer TV · TV · foyer');
+  assert.deepEqual(t.devices.map(x => x.text), ['Booth scope · Monitor · booth', 'Side TV · TV']);
+  assert.deepEqual(t.cabling.map(x => x.text), [p.clean(snap.rtr.outL[13]) + ' · Router out 14, nothing recorded as plugged in · stage left', 'Confidence monitor · Router out 15 · stage right']);
+  // The path to an output with nothing on it ends at cabling, and says so
+  const end = plain(p.chainBoxes(p.trace(13), { d: 13 })).slice(-1)[0];
+  assert.deepEqual([end.tag, end.lines[0]], ['Hall stage left · Cabling', 'Nothing recorded as plugged in']);
+  assert.equal(plain(p.chainBoxes(p.trace(14), { d: 14 })).slice(-1)[0].tag, 'Hall stage right · Plugged in');
+  // A snapshot saved before a Space was a room: its hand-picked outputs are treated as screens recorded there
+  const old = loadPage(fixture.snapshot());
+  assert.deepEqual(plain(old.grp('lobby').dests), fixture.spaces()[0].dests);
+  assert.equal(old.dispKind(old.disps().filter(d => d.place === 'Lobby')[0]), 'Other screen');
+});
+
+
+test('the router and switcher are joined by the cables recorded, whichever ports those are', () => {
+  // Router out 12 feeds switcher input 3, and switcher out 2 comes back on router in 15. Nothing is on the first ports.
+  const snap = fixture.snapshot();
+  snap.ties = { toSwitcher: [[11, 3]], toRouter: [[1, 14]] };
+  snap.spaces = [{ id: 'lobby', name: 'Lobby', order: [], confirm: false, hidden: false, modes: [] }];
+  snap.disps = [{ id: 'disp-1', kind: 'tv', place: 'Lobby', name: 'Lobby TV', ip: '', from: null, feed: 6, power: null, up: null }];
+  snap.rtr.route[6] = 14; snap.sw.route[1] = 3; snap.rtr.route[11] = 9;
+  const p = loadPage(snap);
+  assert.deepEqual([p.swInOf(11), p.outOfSwIn(3), p.swOutOf(14), p.inOfSwOut(1)], [3, 11, 1, 14]);
+  assert.deepEqual([p.swInOf(0), p.swOutOf(0), p.outOfSwIn(1)], [null, null, null], 'the first ports are not ties unless recorded');
+  // The picture is followed back through those cables: screen, router in 15, switcher out 2, switcher in 3, router out 12, router in 10
+  assert.deepEqual(plain(p.trace(6)).map(h => h.port), ['Router out 7', 'Router in 15', 'Switcher out 2', 'Switcher in 3', 'Router out 12', 'Router in 10']);
+  assert.equal(p.outEndName(11), 'Switcher input 3 (' + snap.sw.inL[3] + ')');
+  assert.equal(p.outEndName(0), null);
+  // The Devices page lists each cable with its own remove button, offers the ports still free, and the quick fill
+  const html = p.tieEditHtml((k, v) => k + v);
+  assert.match(html, /Out 12 → In 3<button type="button" class="xbtn" data-act="tie-rm" data-dir="to" data-port="11"/);
+  assert.match(html, /Out 2 → In 15<button type="button" class="xbtn" data-act="tie-rm" data-dir="back" data-port="14"/);
+  assert.equal(html.includes('<option value="11">Router out 12'), false, 'an output already tied is not offered again');
+  assert.match(html, /data-act="tie-fill" data-dir="to"/);
+  assert.match(html, /does not assume which ports are tied/);
+  // A snapshot saved with the two old counts still reads as the first ports in order
+  const old = loadPage(fixture.snapshot());
+  assert.deepEqual([old.swInOf(3), old.swInOf(4), old.swOutOf(1), old.swOutOf(2)], [4, null, 1, null]);
+});
+
+test('an output recorded as going to two places is flagged, and is in no Space until it is settled', () => {
+  const snap = fixture.snapshot();
+  snap.spaces = [{ id: 'lobby', name: 'Lobby', order: [], confirm: false, hidden: false, modes: [] }, { id: 'booth', name: 'Booth', order: [], confirm: false, hidden: false, modes: [] }];
+  snap.mons = [{ id: 'mon-1', name: 'Booth scope', place: 'Booth', feeds: [9, 9], input: null, up: true }];
+  snap.disps = [{ id: 'disp-1', kind: 'tv', place: 'Lobby', name: 'Lobby TV', ip: '', from: null, feed: 9, power: null, up: null },
+    { id: 'disp-2', kind: 'tv', place: 'Lobby', name: 'Desk TV', ip: '', from: null, feed: 10, power: null, up: null },
+    { id: 'disp-3', kind: 'other', place: 'Lobby', name: '', ip: '', from: null, feed: 11, power: null, up: null }];
+  const p = loadPage(snap);
+  assert.deepEqual(plain(p.doubledOuts()), [{ o: 9, who: ['the monitor Booth scope', 'the screen Lobby TV'] }]);
+  assert.deepEqual(plain(p.grp('lobby').dests), [10, 11]);
+  assert.deepEqual(plain(p.grp('booth').dests), []);
+  assert.match(p.doublesHtml(), /Outputs recorded as going to two places/);
+  assert.match(p.doublesHtml(), /Router out 10 · [^<]*: the monitor Booth scope and the screen Lobby TV/);
+  // A screen carried over and never named is shown, and is not one a volunteer may change
+  assert.equal(p.bareOut(11), true);
+  assert.equal(p.bareOut(10), false);
+  snap.mons = []; 
+  assert.equal(loadPage(snap).doublesHtml(), '');
+});
+
+
+test('Start over says what each level clears, with counts, before anything is typed', () => {
+  const p = loadPage(fixture.snapshot());
+  const spaces = plain(p.resetCounts('spaces')), records = plain(p.resetCounts('records')), factory = plain(p.resetCounts('factory'));
+  assert.deepEqual(spaces, ['1 space']);
+  assert.equal(records.includes('1 recorder') && records.includes('1 converter') && records.includes('1 space'), true);
+  assert.equal(records.includes('6 cables between the router and switcher'), true);
+  assert.equal(records.some(x => /screen/.test(x)), false, 'screens that exist only because an old snapshot listed outputs are not counted');
+  assert.deepEqual(factory.slice(records.length), ['the main router and switcher addresses']);
+  // Nothing is asked for until a level is chosen
+  assert.equal(p.resetHtml().includes('reset-word'), false);
+  assert.match(p.resetHtml(), /A backup is made first, and nothing is sent to any device/);
+  p.resetPickSet('records');
+  assert.match(p.resetHtml(), /This will clear:<\/b> 1 space, [^<]*1 recorder/);
+  assert.match(p.resetHtml(), /Type RESET to confirm/);
+});
+
+
+test('Backups lists what each one holds, and asks before deleting or putting one back', () => {
+  const p = loadPage(fixture.snapshot());
+  const list = [{ name: 'backup-2031-03-02-04-00-00-scheduled', why: 'scheduled', at: '2031-03-02T04:00:00Z', devices: 3, spaces: 1, teams: 0, main: true, pin: true },
+    { name: 'backup-2031-03-01-10-00-00-before-reset', why: 'before-reset', at: '2031-03-01T10:00:00Z', devices: 0, spaces: 0, teams: 2, main: false, pin: false }];
+  assert.equal(p.bkHolds(list[0]), '3 devices, 1 space, 0 teams');
+  assert.equal(p.bkHolds(list[1]), 'no main router or switcher, 0 devices, 0 spaces, 2 teams');
+  p.bkSet([], null);
+  assert.match(p.bkHtml(), /No backups yet/);
+  assert.match(p.bkHtml(), /No schedule is set/);
+  p.bkSet(list, { every: 'weekly', at: '04:00', day: 3, keep: 6, last: '' });
+  let h = p.bkHtml();
+  assert.match(h, /Scheduled<\/td>/);
+  assert.match(h, /Before a reset<\/td>/);
+  assert.match(h, /Set: every Wednesday at 04:00, keeping the newest 6\./);
+  assert.equal(h.includes('bk-word'), false, 'nothing is asked for until a backup is chosen');
+  p.bkSet(list, null, list[0].name);
+  h = p.bkHtml();
+  assert.match(h, /Type RESTORE to confirm/);
+  assert.match(h, /The setup as it is now is backed up first/);
+  p.bkSet(list, null, '', list[1].name);
+  assert.match(p.bkHtml(), /Delete it\? <button[^>]*data-act="bk-del-yes" data-name="backup-2031-03-01-10-00-00-before-reset"/);
 });

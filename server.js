@@ -2,13 +2,16 @@
 // inputs on the main switcher (see setLabels, renameSwitcherInputs and the /labels route). It never changes a route,
 // a lock, what a mix is cut to, or any other setting on any device.
 // Holds one connection to the router and two to the ATEM (routing and mix state), and pushes every change to the page.
+// The main router and the main switcher are each optional: a venue can have both, one, or neither. Without them the app
+// still keeps the record of devices, screens, spaces and cabling, and still watches the other devices.
 // It never changes a device. Routers and switchers are only listened to. HyperDeck recorders are asked for their
 // status, because they report nothing unless asked. Teranex converters and SmartView monitors are only listened to.
 // Magewell NDI converters are asked only for what they answer without signing in: that they are there, and on newer
 // units the picture format. The app never signs in to them and stores no password for them.
 // No route, record, play or settings command is ever sent.
 // Usage: node server.js [router-ip] [switcher-ip] [--data=folder]     (PORT and HOST can be set in the environment)
-// The two addresses can be left out. If none are saved yet, the app shows a first-time setup page that asks for them.
+// The two addresses are only used when nothing is saved yet, and can be left out. If nothing is saved yet, the app shows a first-time setup page that asks for them,
+// and either or both can be left empty there. They can be added, replaced or removed later on the Devices page.
 // --data says where the saved setup lives. Without it, that is this folder.
 const net = require('net');
 const http = require('http');
@@ -19,6 +22,8 @@ const path = require('path');
 const { Atem } = require(process.env.VENUE_ATEM_MODULE || 'atem-connection');
 const crypto = require('crypto');
 const { DATA, args, file: dataFile } = require('./data-dir');
+// What each kind of device is, and the one shape a cable is recorded in. The page is given the same file.
+const Kinds = require('./device-kinds');
 
 // Where to listen. config.json (written by the install scripts) can set host and port; the environment overrides it.
 let cfg = {};
@@ -114,6 +119,17 @@ function hub(ip, onChange) {
     s.on('close', () => { st.up = false; if (closed) return; onChange(); setTimeout(connect, 3000); });
   }
   connect();
+  return st;
+}
+
+// What stands in for the main router or the main switcher when the venue has none. It has the same shape as a real
+// one with nothing in it, connects to nothing, and refuses anything that would be sent.
+function absentHub() {
+  const st = { model: null, name: null, inL: [], outL: [], route: [], lock: [], own: [], take: [], present: null, up: false };
+  const none = () => Promise.reject(new Error('There is no such device in the app.'));
+  Object.defineProperty(st, 'stop', { enumerable: false, value: () => {} });
+  Object.defineProperty(st, 'setRoute', { enumerable: false, value: none });
+  Object.defineProperty(st, 'setLabels', { enumerable: false, value: none });
   return st;
 }
 
@@ -334,19 +350,32 @@ function readLive(s) {
 // venue.json says where each device is, which rooms have their own switcher, and how rooms are cabled to the core.
 const VENUE_FILE = dataFile('venue.json');
 let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], ndis: [], encs: [], disps: [], links: [], roomLinks: [] };
-try { venue = { ...venue, ...JSON.parse(fs.readFileSync(VENUE_FILE, 'utf8')) }; } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
+// setUp: the file says which main router and switcher there are, even if that is "none". Without that the app has
+// never been set up, and first-time setup is shown.
+let setUp = false;
+try { const v = JSON.parse(fs.readFileSync(VENUE_FILE, 'utf8')); setUp = !!(v && v.core && typeof v.core === 'object'); venue = { ...venue, ...v }; } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
 // roomLinks: one room switcher cabled into another, as { from, out, to, input }: output "out" of switcher "from" goes
 // to input "input" of switcher "to". Both counted as the switcher reports them, from 0.
+// cables: every cable that has no older place of its own in this file, as { from: { dev, out }, to: { dev, in } }.
+// device-kinds.js reads the older records (ties, links, roomLinks, feed, feeds, returns, a screen's from) as the same shape.
+venue.cables = Kinds.clean(venue.cables);
 venue.roomLinks = (Array.isArray(venue.roomLinks) ? venue.roomLinks : []).filter(l => l && typeof l.from === 'string' && typeof l.to === 'string' && l.from !== l.to && Number.isInteger(l.out) && l.out >= 0 && Number.isInteger(l.input) && l.input >= 0);
-const core = { router: args[0] || (venue.core || {}).router, switcher: args[1] || (venue.core || {}).switcher };
-// Nothing saved yet: show the first-time setup page instead of the app. Once it has saved the two addresses it
+// Each of the two is an address, or null when the venue has none. Once a setup is saved it is the only word on this,
+// including one that deliberately has no router or switcher. Addresses typed on the command line are used only when
+// nothing is saved yet: otherwise a start with typed addresses would undo a removal on the Devices page, or a reset.
+const core = setUp ? { router: (venue.core || {}).router || null, switcher: (venue.core || {}).switcher || null } : { router: args[0] || null, switcher: args[1] || null };
+if (setUp && args.length) console.log('A setup is already saved, so the addresses typed on the command line were not used. Change the main router or switcher on the Devices page.');
+// Nothing saved yet: show the first-time setup page instead of the app. Once it has saved what the Engineer chose it
 // starts the app again in a fresh process and this one only waits for it.
-if (!core.router || !core.switcher) { firstTimeSetup(); return; }
+if (!setUp && !args.length) { firstTimeSetup(); return; }
+let listsReady = false;
 function saveVenue() {
+  // A cable to a device that has since left the app goes with it
+  if (listsReady) { const ids = new Set(Kinds.devices(shape()).map(v => v.id)); venue.cables = venue.cables.filter(c => ids.has(c.from.dev) && ids.has(c.to.dev)); }
   fs.writeFileSync(VENUE_FILE, JSON.stringify({ ...venue, core }, null, 2) + '\n');
 }
 // Addresses given on the command line are remembered, so later starts (and the install scripts) need none.
-if (args[0] && args[1]) saveVenue();
+if (!setUp && args.length) saveVenue();
 // Reads a SmartView monitor's greeting on its own port. Sends nothing.
 function probeMon(ip, ms) {
   return new Promise(resolve => {
@@ -674,7 +703,11 @@ function magewell(ip, onChange) {
 }
 
 // Finding devices. A probe connects to the Videohub port, reads the greeting and disconnects. It sends nothing.
+// The tests reach their pretend devices on this computer, at 127.0.0.1 with a port. That is let through only when the
+// tests ask for it; an address typed by a person is always one on their own network. (Read here and not kept in a
+// constant, because first-time setup calls this before the rest of this file has run.)
 function isPrivate(ip) {
+  if (process.env.VENUE_TEST_LOOPBACK === '1' && /^127\.0\.0\.1:\d{1,5}$/.test(ip || '')) return true;
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip || '');
   if (!m) return false;
   const a = m.slice(1).map(Number);
@@ -684,7 +717,9 @@ function isPrivate(ip) {
 function probe(ip, ms) {
   return new Promise(resolve => {
     let text = '', done = false;
-    const s = net.connect({ host: ip, port: 9990 });
+    // An address may carry its own port, as it may for hub()
+    const at = String(ip).split(':');
+    const s = net.connect({ host: at[0], port: +at[1] || 9990 });
     const finish = () => {
       if (done) return; done = true; s.destroy();
       const get = k => { const m = text.match(new RegExp('^' + k + ': (.*)$', 'm')); return m ? m[1].trim() : null; };
@@ -697,8 +732,9 @@ function probe(ip, ms) {
 }
 let scanning = false;
 
-// First-time setup. Runs instead of the app while no main router and switcher are saved. It can only be used from
-// the computer the app runs on, and it only reads each device's greeting to check the address. It sends nothing.
+// First-time setup. Runs instead of the app until it has been answered once. It asks for the main router and the main
+// switcher, and either or both can be left out: a venue may have neither. It can only be used from the computer the
+// app runs on, and it only reads each device's greeting to check the address. It sends nothing.
 function firstTimeSetup() {
   const local = req => { const a = req.socket.remoteAddress || ''; return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1'; };
   const page = body => '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Venue Router setup</title>'
@@ -707,15 +743,16 @@ function firstTimeSetup() {
     + 'h1{font-size:1.3rem}label{display:block;font-weight:600;margin-top:1rem}input{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.5rem;margin-top:.25rem;border:1px solid #9aa0a6;border-radius:6px}'
     + 'small{display:block;opacity:.75}button{font:inherit;font-weight:600;padding:.55rem 1rem;margin:1.25rem .5rem 0 0;border-radius:6px;border:1px solid #2456c8;background:#2456c8;color:#fff;cursor:pointer}'
     + 'button.alt{background:transparent;color:inherit;border-color:#9aa0a6}#msg{margin-top:1rem;font-weight:600}</style></head><body>' + body + '</body></html>';
-  const form = '<h1>Set up Venue Router</h1><p>Venue Router watches your video router and switcher. It never changes them. Enter the network address of each to start.</p>'
-    + '<form id="f"><label for="r">Main video router<small>The Blackmagic Videohub. For example 10.0.0.12</small><input id="r" inputmode="decimal" autocomplete="off" required></label>'
-    + '<label for="s">Main switcher<small>The ATEM. For example 10.0.0.11</small><input id="s" inputmode="decimal" autocomplete="off" required></label>'
-    + '<button type="submit">Check and save</button><button type="button" class="alt" id="force" hidden>Save without checking</button></form><p id="msg" role="status"></p>'
-    + '<script>var $=function(i){return document.getElementById(i)};function send(force){$("msg").textContent="Checking the two addresses...";'
-    + 'fetch("/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({router:$("r").value.trim(),switcher:$("s").value.trim(),force:!!force})})'
+  const form = '<h1>Set up Venue Router</h1><p>Venue Router watches your video equipment and keeps a record of how it is cabled. If you have a main video router or a main switcher, enter its network address. Leave a box empty for one you do not have.</p>'
+    + '<form id="f"><label for="r">Main video router<small>A Blackmagic Videohub. For example 10.0.0.12. Leave empty if you have none.</small><input id="r" inputmode="decimal" autocomplete="off"></label>'
+    + '<label for="s">Main switcher<small>A Blackmagic ATEM. For example 10.0.0.11. Leave empty if you have none.</small><input id="s" inputmode="decimal" autocomplete="off"></label>'
+    + '<button type="submit">Check and save</button><button type="button" class="alt" id="skip">Start without either</button><button type="button" class="alt" id="force" hidden>Save without checking</button></form>'
+    + '<p><small>You can add, change or remove the router and the switcher later, on the Devices page.</small></p><p id="msg" role="status"></p>'
+    + '<script>var $=function(i){return document.getElementById(i)};function send(force,skip){$("msg").textContent=skip?"Saving...":"Checking...";'
+    + 'fetch("/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({router:skip?"":$("r").value.trim(),switcher:skip?"":$("s").value.trim(),force:!!force,skip:!!skip})})'
     + '.then(function(x){return x.json()}).then(function(j){$("msg").textContent=j.message;$("force").hidden=!j.canForce;if(j.ok)setTimeout(function(){location.reload()},4000)})'
     + '.catch(function(){$("msg").textContent="Could not reach the app. Try again."})}'
-    + '$("f").addEventListener("submit",function(e){e.preventDefault();send(false)});$("force").addEventListener("click",function(){send(true)})</script>';
+    + '$("f").addEventListener("submit",function(e){e.preventDefault();send(false,false)});$("force").addEventListener("click",function(){send(true,false)});$("skip").addEventListener("click",function(){send(false,true)})</script>';
   const away = '<h1>Venue Router is not set up yet</h1><p>Open it on the computer it is installed on to finish setting it up. This page will work once that is done.</p>';
   const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   let saved = false;
@@ -730,25 +767,29 @@ function firstTimeSetup() {
       req.on('end', async () => {
         let b = {};
         try { b = JSON.parse(raw); } catch (e) {}
-        let r = String(b.router || ''), s = String(b.switcher || '');
-        if (!isPrivate(r) || !isPrivate(s)) return json(res, 400, { ok: false, message: 'Enter two addresses on your own network, such as 10.0.0.12 or 192.168.1.20.' });
-        if (r === s) return json(res, 400, { ok: false, message: 'The router and the switcher need different addresses.' });
+        // Either address may be left empty: that venue has no such device. skip says it has neither, or not yet.
+        let r = b.skip ? '' : String(b.router || '').trim(), s = b.skip ? '' : String(b.switcher || '').trim();
+        if (!b.skip && !r && !s) return json(res, 400, { ok: false, message: 'Enter an address, or choose "Start without either" if you have no main router or switcher.' });
+        if ((r && !isPrivate(r)) || (s && !isPrivate(s))) return json(res, 400, { ok: false, message: 'Enter an address on your own network, such as 10.0.0.12 or 192.168.1.20.' });
+        if (r && r === s) return json(res, 400, { ok: false, message: 'The router and the switcher need different addresses.' });
         let note = '';
         if (!b.force) {
-          const [pr, ps] = await Promise.all([probe(r, 2500), probe(s, 2500)]);
+          const [pr, ps] = await Promise.all([r ? probe(r, 2500) : null, s ? probe(s, 2500) : null]);
           const isAtem = p => /atem/i.test(p.model || '');
-          if (pr.answered && ps.answered && isAtem(pr) && !isAtem(ps)) { [r, s] = [s, r]; note = ' The two were the other way round, so they were swapped: the router is ' + r + ' and the switcher is ' + s + '.'; }
-          else if (!pr.answered || !ps.answered) {
-            const dead = [!pr.answered ? r : null, !ps.answered ? s : null].filter(Boolean).join(' and ');
-            return json(res, 200, { ok: false, canForce: true, message: 'Nothing answered at ' + dead + '. Check the address and that the device is on. If it is only switched off for now, you can save without checking.' });
+          if (pr && ps && pr.answered && ps.answered && isAtem(pr) && !isAtem(ps)) { [r, s] = [s, r]; note = ' The two were the other way round, so they were swapped: the router is ' + r + ' and the switcher is ' + s + '.'; }
+          else {
+            const dead = [pr && !pr.answered ? r : null, ps && !ps.answered ? s : null].filter(Boolean).join(' and ');
+            if (dead) return json(res, 200, { ok: false, canForce: true, message: 'Nothing answered at ' + dead + '. Check the address and that the device is on. If it is only switched off for now, you can save without checking.' });
           }
         }
         if (saved) return json(res, 200, { ok: true, message: 'Saved. Starting Venue Router...' });
-        try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(VENUE_FILE, JSON.stringify({ ...venue, core: { router: r, switcher: s } }, null, 2) + '\n'); }
+        try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(VENUE_FILE, JSON.stringify({ ...venue, core: { router: r || null, switcher: s || null } }, null, 2) + '\n'); }
         catch (e) { return json(res, 500, { ok: false, message: 'Could not save the setup in ' + DATA + ': ' + e.message }); }
         saved = true;
-        log('First-time setup saved: router ' + r + ', switcher ' + s + '. Starting the app.');
+        log('First-time setup saved: ' + (r ? 'router ' + r : 'no main router') + ', ' + (s ? 'switcher ' + s : 'no main switcher') + '. Starting the app.');
         json(res, 200, { ok: true, message: 'Saved.' + note + ' Starting Venue Router...' });
+        // The tests start the app again themselves
+        if (process.env.VENUE_RESTART === 'exit') { setTimeout(() => process.exit(0), 200); return; }
         srv.close(() => {
           const child = require('child_process').spawn(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
           child.on('exit', code => process.exit(code == null ? 1 : code));
@@ -767,10 +808,10 @@ function firstTimeSetup() {
     res.writeHead(404); res.end('Not set up yet');
   });
   srv.listen(PORT, HOST, () => {
-    log('Venue Router is not set up yet. Open http://localhost:' + PORT + ' on this computer and enter the router and switcher addresses.');
+    log('Venue Router is not set up yet. Open http://localhost:' + PORT + ' on this computer to set it up.');
   });
 }
-function knownIps() { return [core.router, core.switcher].concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip), disps.filter(d => d.ip).map(d => d.ip)); }
+function knownIps() { return [core.router, core.switcher].filter(Boolean).concat(rooms.map(r => r.ip), decks.map(d => d.ip), convs.map(c => c.ip), mons.map(m => m.ip), ndis.map(n => n.ip), encs.map(e => e.ip), disps.filter(d => d.ip).map(d => d.ip)); }
 
 // Floor plan: pin positions live in floor.json, the plan image in floor-image.bin. Both are local files only.
 const FLOOR_FILE = dataFile('floor.json');
@@ -793,21 +834,23 @@ const SPACES_FILE = dataFile('spaces.json');
 let spaces = null;
 try { spaces = JSON.parse(fs.readFileSync(SPACES_FILE, 'utf8')); } catch (e) {}
 function cleanSpaces(raw) {
-  if (!Array.isArray(raw) || raw.length > 50) throw new Error('bad list');
+  if (!Array.isArray(raw) || raw.length > 120) throw new Error('bad list');
   const seen = new Set(), int = v => Number.isInteger(v) && v >= 0 && v < 1000;
   return raw.map(s => {
     if (!s || typeof s.id !== 'string' || !/^[\w-]{1,40}$/.test(s.id) || seen.has(s.id)) throw new Error('bad id');
     seen.add(s.id);
     const name = String(s.name || '').trim().slice(0, 60);
     if (!name) throw new Error('bad name');
-    const dests = (Array.isArray(s.dests) ? s.dests : []).filter(int).slice(0, 200);
+    // A Space is a room, and what is in it comes from where each thing is recorded as being. All that is kept here about
+    // its screens is the order to show them in; a page that still sends the list itself has it read as that order.
+    const order = [...new Set((Array.isArray(s.order) ? s.order : Array.isArray(s.dests) ? s.dests : []).filter(int))].slice(0, 200);
     const modes = (Array.isArray(s.modes) ? s.modes : []).slice(0, 30).map(m => ({
       name: String(m.name || '').trim().slice(0, 60) || 'Preset',
       set: (Array.isArray(m.set) ? m.set : []).filter(e => Array.isArray(e) && (e[0] === 'rtr' || e[0] === 'sw') && int(e[1]) && int(e[2])).slice(0, 400).map(e => [e[0], e[1], e[2]]),
     }));
     // live: volunteers may change these screens on the real router, and only to the inputs listed in sources
     const sources = [...new Set((Array.isArray(s.sources) ? s.sources : []).filter(int))].slice(0, 200);
-    return { id: s.id, name, dests, confirm: !!s.confirm, hidden: !!s.hidden, modes, live: !!s.live, sources };
+    return { id: s.id, name, order, confirm: !!s.confirm, hidden: !!s.hidden, modes, live: !!s.live, sources };
   });
 }
 
@@ -1025,6 +1068,7 @@ function keepRenames(dev, done, undo) {
 // Names on the main switcher go through its own protocol, and only one thing is ever sent: an input's long name.
 // The short name on the panel buttons, what each mix is cut to, and every other setting are left alone.
 async function renameSwitcherInputs(body) {
+  if (!core.switcher) throw new Error('There is no main switcher in the app.');
   if (!mixUp || !atem.state) throw new Error('The switcher is not answering.');
   const cb = sw.inL.indexOf('Color Bars'), last = cb > 1 ? cb - 1 : sw.inL.length - 1;
   const now = port => { const i = atem.state.inputs && atem.state.inputs[port]; return i && typeof i.longName === 'string' ? i.longName : sw.inL[port]; };
@@ -1057,6 +1101,7 @@ async function renamePorts(body) {
   return renameRouterPorts(body);
 }
 async function renameRouterPorts(body) {
+  if (!core.router) throw new Error('There is no main router in the app.');
   if (!rtr.up) throw new Error('The router is not answering.');
   const asked = Array.isArray(body.changes) ? body.changes.slice(0, 500) : [], good = [], failed = [], seen = new Set();
   for (const c of asked) {
@@ -1083,7 +1128,7 @@ async function renameRouterPorts(body) {
   return { done: done.length, failed };
 }
 
-const GUARDED = ['/normal', '/spaces', '/teams', '/prefs', '/devices', '/floor-image', '/floor-pins', '/ports', '/labels', '/panels', '/magewell-auth'];
+const GUARDED = ['/reset', '/backups', '/normal', '/spaces', '/teams', '/prefs', '/devices', '/floor-image', '/floor-pins', '/ports', '/labels', '/panels', '/magewell-auth'];
 
 const clients = new Map();
 let lastBody = '', lastJson = null, lastPublic = null, timer = null;
@@ -1170,13 +1215,17 @@ function ndiShows(n) {
 // Normal service is a saved copy of the routes, kept in a local file. Saving it never touches the hardware.
 const NORMAL_FILE = dataFile('normal-service.json');
 let normal = null;
-try { normal = JSON.parse(fs.readFileSync(NORMAL_FILE, 'utf8')); } catch (e) {}
+try { normal = JSON.parse(fs.readFileSync(NORMAL_FILE, 'utf8')); if (!normal || !Array.isArray(normal.RR) || !Array.isArray(normal.SR)) normal = null; } catch (e) {}
 const upSeen = {};
 function changed() { clearTimeout(timer); timer = setTimeout(push, 80); }
 function push() {
-  if (!rtr.route.length || !sw.route.length) return;
+  // A main router or switcher that the venue has must have reported before anything is shown. One it does not have
+  // is not waited for.
+  if ((core.router && !rtr.route.length) || (core.switcher && !sw.route.length)) return;
   rooms.forEach(ensureLive);
-  const ups = { 'The main router': rtr.up, 'The main switcher': sw.up && mixUp };
+  const ups = {};
+  if (core.router) ups['The main router'] = rtr.up;
+  if (core.switcher) ups['The main switcher'] = sw.up && mixUp;
   rooms.forEach(r => { ups['The ' + r.place + ' switcher' + (rooms.filter(x => x.place === r.place).length > 1 ? ' at ' + r.ip : '')] = r.st.up; });
   decks.forEach(d => { ups['Recorder ' + (d.st.name || d.id)] = d.st.up; });
   convs.forEach(c => { ups['Converter ' + (c.st.name || c.id)] = c.st.up; });
@@ -1186,11 +1235,11 @@ function push() {
   disps.forEach(d => { if (d.ip) ups['Display ' + (d.name || d.st.unit || d.id)] = d.st.up; });
   for (const k of Object.keys(ups)) { if (upSeen[k] !== undefined && upSeen[k] !== ups[k]) log(k + (ups[k] ? ' is answering again.' : ' stopped answering.')); upSeen[k] = ups[k]; }
   const strip = ({ up, ...rest }) => rest;
-  const data = { version: VERSION, rtr: strip(rtr), sw: { ...strip(sw), mix }, conn: { rtr: rtr.up, sw: sw.up, mix: mixUp }, normal, pin: !!authCfg,
-    places: venue.places, links: venue.links, roomLinks: venue.roomLinks, addr: { rtr: core.router, sw: core.switcher },
+  const data = { version: VERSION, rtr: strip(rtr), sw: { ...strip(sw), mix }, conn: { rtr: rtr.up, sw: sw.up, mix: mixUp }, has: { rtr: !!core.router, sw: !!core.switcher }, normal, pin: !!authCfg,
+    places: venue.places, links: venue.links, roomLinks: venue.roomLinks, cables: venue.cables, addr: { rtr: core.router, sw: core.switcher },
     ties: venue.ties || null, common: venue.common || null, names: venue.niceNames || null,
     floor: { pins: floor.pins, hasImage: !!floor.imageType, v: floor.v },
-    spaces, teams: teams.map(t => ({ id: t.id, name: t.name, spaces: t.spaces, fixed: [...teamDevices.values()].filter(d => d.team === t.id && d.stay).length })), prefs, ports, panels, renames: labelHistory.slice(0, 5),
+    spaces: spacesOut(), teams: teams.map(t => ({ id: t.id, name: t.name, spaces: t.spaces, fixed: [...teamDevices.values()].filter(d => d.team === t.id && d.stay).length })), prefs, ports, panels, renames: labelHistory.slice(0, 5),
     decks: decks.map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns, ...d.st, up: d.st.up })),
     convs: convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns, ...c.st, up: c.st.up })),
     mons: mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds, ...m.st, up: m.st.up })),
@@ -1213,50 +1262,190 @@ function push() {
   }
 }
 
-let rtr = hub(core.router, changed);
-let sw = hub(core.switcher, changed);
-let rooms = venue.rooms.map(r => ({ id: r.id, place: r.place, ip: r.ip, st: hub(r.ip, changed) }));
-let decks = (venue.decks || []).map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns || [], st: deck(d.ip, changed) }));
+// The code that listens to each kind of device, by the kind's name in device-kinds.js. Each takes an address and a
+// function to call when something changes, and returns the record that the kind reads: for a router or a switcher
+// its port labels and routing, for the others their status. A device from another maker is added by writing its kind
+// there and its listener here. The main switcher also has the mix connection made further down (atem), which only
+// fills in what its mixes are cut to.
+const WATCH = { videohub: hub, atem: hub, hyperdeck: deck, teranex, smartview, streamenc: streamEncoder, magewell, screen: display };
+let rtr = core.router ? WATCH.videohub(core.router, changed) : absentHub();
+let sw = core.switcher ? WATCH.atem(core.switcher, changed) : absentHub();
+let rooms = venue.rooms.map(r => ({ id: r.id, place: r.place, ip: r.ip, st: WATCH.videohub(r.ip, changed) }));
+let decks = (venue.decks || []).map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns || [], st: WATCH.hyperdeck(d.ip, changed) }));
 const saveDecks = () => { venue.decks = decks.map(d => ({ id: d.id, place: d.place, ip: d.ip, feed: d.feed, returns: d.returns })); };
-let convs = (venue.convs || []).map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds || [], returns: c.returns || [], st: teranex(c.ip, changed) }));
+let convs = (venue.convs || []).map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds || [], returns: c.returns || [], st: WATCH.teranex(c.ip, changed) }));
 const saveConvs = () => { venue.convs = convs.map(c => ({ id: c.id, place: c.place, ip: c.ip, feeds: c.feeds, returns: c.returns })); };
-let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds || [], st: smartview(m.ip, changed) }));
+let mons = (venue.mons || []).map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds || [], st: WATCH.smartview(m.ip, changed) }));
 const saveMons = () => { venue.mons = mons.map(m => ({ id: m.id, place: m.place, ip: m.ip, feeds: m.feeds })); };
 // Streaming encoders. feed is the router output cabled to the encoder's input, counted from 0, or null
-let encs = (venue.encs || []).map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: Number.isInteger(e.feed) && e.feed >= 0 ? e.feed : null, st: streamEncoder(e.ip, changed) }));
-let disps = (venue.disps || []).map(d => ({ id: d.id, kind: SCREEN_KINDS.includes(d.kind) ? d.kind : 'display', place: d.place || '', name: d.name || '', ip: d.ip || '', from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: d.ip ? display(d.ip, changed, { sw: typeof d.sw === 'string' ? d.sw.slice(0, 40) : '', swAt: typeof d.swAt === 'string' ? d.swAt.slice(0, 30) : '' }, () => keepDisps()) : unwatched() }));
+let encs = (venue.encs || []).map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: Number.isInteger(e.feed) && e.feed >= 0 ? e.feed : null, st: WATCH.streamenc(e.ip, changed) }));
+let disps = (venue.disps || []).map(d => ({ id: d.id, kind: SCREEN_KINDS.includes(d.kind) ? d.kind : 'display', place: d.place || '', name: d.name || '', ip: d.ip || '', from: typeof d.from === 'string' ? d.from : null, feed: Number.isInteger(d.feed) && d.feed >= 0 ? d.feed : null, st: d.ip ? WATCH.screen(d.ip, changed, { sw: typeof d.sw === 'string' ? d.sw.slice(0, 40) : '', swAt: typeof d.swAt === 'string' ? d.swAt.slice(0, 30) : '' }, () => keepDisps()) : unwatched() }));
 const saveDisps = () => { venue.disps = disps.map(d => ({ id: d.id, kind: d.kind, place: d.place, name: d.name, ip: d.ip, from: d.from, feed: d.feed, sw: d.st.sw || '', swAt: d.st.swAt || '' })); };
 const keepDisps = () => { saveDisps(); saveVenue(); };
 const saveEncs = () => { venue.encs = encs.map(e => ({ id: e.id, place: e.place, ip: e.ip, feed: e.feed === undefined ? null : e.feed })); };
 // feed is the router output cabled to an encoder's input, counted from 0, or null
-let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, feed: Number.isInteger(n.feed) && n.feed >= 0 ? n.feed : null, st: magewell(n.ip, changed) }));
+let ndis = (venue.ndis || []).map(n => ({ id: n.id, place: n.place, name: n.name || '', ip: n.ip, feed: Number.isInteger(n.feed) && n.feed >= 0 ? n.feed : null, st: WATCH.magewell(n.ip, changed) }));
+listsReady = true;
 const saveNdis = () => { venue.ndis = ndis.map(n => ({ id: n.id, place: n.place, name: n.name, ip: n.ip, feed: n.feed === undefined ? null : n.feed })); };
-// Works out which router output feeds a monitor from its name: a monitor named MON-12 matches a label such as "MON 12".
-function guessMonFeeds(name) {
-  const num = (String(name || '').match(/(\d{3,})/) || [])[1];
-  if (!num) return [];
-  const re = new RegExp('MON\\W*' + num + '(\\D|$)', 'i'), out = [];
-  rtr.outL.forEach((l, i) => { if (re.test(l || '') && !/SCOPE/i.test(l)) out.push(i); });
-  return out;
+// What is plugged into a device is never worked out here. A device is added with no cabling, and an Engineer records it:
+// labels differ from one building to the next, and a wrong match that looks certain is worse than an empty field.
+// ---------- a Space is a room ----------
+// A place is kept as one line of text, the room and then the spot inside it ("Main hall FOH"). A thing is in the Space
+// whose name its place starts with, and the longest name wins, so "Hall Annex" is never taken for "Hall".
+function placeCut(v, room) {
+  const a = String(v || '').trim(), r = String(room || '').trim();
+  if (!r || a.toLowerCase().indexOf(r.toLowerCase()) !== 0) return null;
+  const rest = a.slice(r.length);
+  if (rest && !/^[\s,·:;\-–\/(]/.test(rest)) return null;
+  return rest.replace(/^[\s,·:;\-–\/]+/, '').trim();
 }
-// Works out a converter's cabling from router labels such as TRNX-IN-1A and TRNX-OUT-1A. Inputs are kept in label order.
-function guessConvLinks(n) {
-  const pick = (labels, word) => labels.map((l, i) => [l || '', i]).filter(x => new RegExp('TRNX-?' + word + '-?0?' + n + '[A-Z]?$', 'i').test(x[0])).sort((a, b) => a[0].localeCompare(b[0])).map(x => x[1]);
-  return { feeds: pick(rtr.outL, 'IN'), returns: pick(rtr.inL, 'OUT') };
+function spaceOfPlace(place, list = spaces || []) {
+  let best = null;
+  for (const sp of list) if (placeCut(place, sp.name) !== null && (!best || sp.name.length > best.name.length)) best = sp;
+  return best;
 }
-// Works out a recorder's cabling from the router's own labels, such as REC-IN-01 and REC-OUT-01-1.
-function guessDeckLinks(n) {
-  const num = '0?' + n, feed = rtr.outL.findIndex(l => new RegExp('REC-?IN-?' + num + '(\\D|$)', 'i').test(l || ''));
-  const returns = [];
-  rtr.inL.forEach((l, i) => { if (new RegExp('REC-?OUT-?' + num + '(\\D|$)', 'i').test(l || '')) returns.push(i); });
-  return { feed: feed >= 0 ? feed : null, returns };
+// What a Space shows: the router outputs that end at something recorded as being in that room. A screen or a monitor is
+// what a person looks at; a recorder or an encoder is where a picture ends up. Nothing is read from an output's label, and
+// an output with no device recorded on it is only cabling, so it is in no Space.
+// The cables between the router and the switcher, each one recorded: [router output, switcher input] on the way
+// there, and [switcher output, router input] on the way back. Ports are counted from 0, switcher inputs by their number.
+function tieLists() {
+  const t = venue.ties || {};
+  return { to: Array.isArray(t.toSwitcher) ? t.toSwitcher : [], back: Array.isArray(t.toRouter) ? t.toRouter : [] };
 }
+// Before the ties were a list they were two counts, taken to mean the first ports in order. That reading is written out
+// once as the list it stood for, so it can be seen and corrected. The file as it was is kept.
+function tiesToList() {
+  const t = venue.ties;
+  if (!t || Array.isArray(t.toSwitcher) || Array.isArray(t.toRouter)) return;
+  const a = Math.min(+t.routerToSwitcher || 0, 400), b = Math.min(+t.switcherToRouter || 0, 400);
+  const keep = VENUE_FILE.replace(/\.json$/, '.before-rooms.json');
+  try { if (fs.existsSync(VENUE_FILE) && !fs.existsSync(keep)) fs.copyFileSync(VENUE_FILE, keep); } catch (e) {}
+  venue.ties = { toSwitcher: Array.from({ length: a }, (_, i) => [i, i + 1]), toRouter: Array.from({ length: b }, (_, i) => [i, i]) };
+  saveVenue();
+  if (a || b) log('The ties between the router and the switcher are now a list: ' + a + ' to the switcher and ' + b + ' back, in port order as before. Check them on the Devices page.');
+}
+// Everything recorded as plugged into a router output. An output is one cable, so it goes to one place: anything more
+// than one entry here is a mistake in the records, which an Engineer has to settle.
+function outUsers(out) {
+  // A device in a sentence: by its name, or where it has none yet, by where it is. Never by its id in the app.
+  const u = [], say = (word, x) => { const n = x.name || (x.st && (x.st.name || x.st.unit)); return 'the ' + word + (n ? ' ' + n : x.place ? ' in ' + x.place : ''); };
+  if (tieLists().to.some(p => p[0] === out)) u.push({ id: 'sw', text: 'the switcher', off: () => { venue.ties.toSwitcher = venue.ties.toSwitcher.filter(p => p[0] !== out); } });
+  decks.forEach(d => { if (d.feed === out) u.push({ id: d.id, text: say('recorder', d), off: () => { d.feed = null; } }); });
+  ndis.forEach(n => { if (n.feed === out) u.push({ id: n.id, text: say('encoder', n), off: () => { n.feed = null; } }); });
+  encs.forEach(e => { if (e.feed === out) u.push({ id: e.id, text: say('encoder', e), off: () => { e.feed = null; } }); });
+  convs.forEach(c => { if ((c.feeds || []).includes(out)) u.push({ id: c.id, text: say('converter', c), off: () => { c.feeds = c.feeds.filter(x => x !== out); } }); });
+  mons.forEach(m => { if ((m.feeds || []).includes(out)) u.push({ id: m.id, text: say('monitor', m), off: () => { m.feeds = m.feeds.filter(x => x !== out); } }); });
+  disps.forEach(d => { if (d.feed === out) u.push({ id: d.id, bare: bareScreen(d), text: bareScreen(d) ? 'a screen in ' + d.place + ' that has no name yet' : 'the screen ' + (d.name || d.st.unit || 'in ' + d.place), off: () => { if (bareScreen(d)) { d.st.stop(); disps = disps.filter(x => x !== d); } else d.feed = null; } }); });
+  (venue.links || []).forEach(l => { if (l.rtrOut === out) u.push({ id: l.room, text: "a room's own switcher", off: () => { venue.links = venue.links.filter(x => x !== l); } }); });
+  venue.cables.forEach(c => { if (c.from.dev === 'rtr' && c.from.out === out) u.push({ id: c.to.dev, text: devSay(c.to.dev), off: () => { venue.cables = venue.cables.filter(x => x !== c); } }); });
+  return u;
+}
+const doubled = out => outUsers(out).length > 1;
+// Recording a device on an output that already goes somewhere is refused, unless the Engineer says to move the cable.
+function claimOut(out, id, move) {
+  if (!core.router) throw refuse(422, 'There is no main router, so there is no router output to record.');
+  // A screen carried over from an older setup, never named, only says the output was once listed. Recording what is
+  // really there replaces it without asking.
+  const others = outUsers(out).filter(u => u.id !== id), real = others.filter(u => !u.bare);
+  if (!others.length) return;
+  if (real.length && move !== true) throw refuse(409, 'Router out ' + (out + 1) + ' is already recorded as going to ' + real.map(u => u.text).join(' and ') + '. An output is one cable, so it goes to one place.');
+  others.forEach(u => u.off());
+  saveDecks(); saveNdis(); saveEncs(); saveConvs(); saveMons(); saveDisps();
+}
+// A screen about which nothing is known but the output it is on: one carried over from an older setup, not yet described
+const bareScreen = d => d.kind === 'other' && !d.ip && !d.name;
+function endOuts() {
+  const list = [];
+  disps.forEach(d => { if (Number.isInteger(d.feed)) list.push([d.place, d.feed]); });
+  mons.forEach(m => (m.feeds || []).forEach(o => { if (Number.isInteger(o)) list.push([m.place, o]); }));
+  decks.forEach(d => { if (Number.isInteger(d.feed)) list.push([d.place, d.feed]); });
+  ndis.forEach(n => { if (Number.isInteger(n.feed)) list.push([n.place, n.feed]); });
+  encs.forEach(e => { if (Number.isInteger(e.feed)) list.push([e.place, e.feed]); });
+  return list;
+}
+function spaceDests(sp) {
+  const outs = [], order = sp.order || [];
+  endOuts().forEach(([place, o]) => { if (!outs.includes(o) && spaceOfPlace(place) === sp && !doubled(o)) outs.push(o); });
+  const rank = o => { const i = order.indexOf(o); return i < 0 ? 1e6 + o : i; };
+  return outs.sort((a, b) => rank(a) - rank(b));
+}
+const spacesOut = () => (Array.isArray(spaces) ? spaces.map(sp => ({ ...sp, dests: spaceDests(sp) })) : spaces);
+// Every place the app holds, read and written through one function, so a room can be renamed everywhere at once.
+function eachPlace(fn) {
+  for (const k of Object.keys(venue.places || {})) venue.places[k] = fn(venue.places[k]);
+  rooms.forEach(r => { r.place = fn(r.place); const v = venue.rooms.find(x => x.id === r.id); if (v) v.place = r.place; });
+  [decks, convs, mons, ndis, encs, disps, panels].forEach(list => list.forEach(x => { x.place = fn(x.place); }));
+  const regs = [ports.rtr, ports.sw].concat(Object.keys(ports.rooms || {}).map(k => ports.rooms[k]));
+  regs.forEach(reg => ['in', 'out'].forEach(dir => { const m = (reg && reg[dir]) || {}; Object.keys(m).forEach(k => { m[k].room = fn(m[k].room); }); }));
+}
+function savePlaces() {
+  saveDecks(); saveConvs(); saveMons(); saveNdis(); saveEncs(); saveDisps(); saveVenue();
+  fs.writeFileSync(PORTS_FILE, JSON.stringify(ports, null, 1));
+  fs.writeFileSync(PANELS_FILE, JSON.stringify(panels, null, 1));
+}
+// Renaming a Space renames the room: every place in it follows, keeping its spot inside the room.
+function renameRoom(was, now, list) {
+  const old = list.find(x => x.name === was);
+  let n = 0;
+  eachPlace(p => { if (!p || spaceOfPlace(p, list) !== old) return p; const rest = placeCut(p, was); n++; return rest ? now + ' ' + rest : now; });
+  return n;
+}
+// One time only, for a setup saved before a Space was a room. Then a Space was a list of router outputs picked by hand,
+// and rooms were a second list. Each output that was in a Space and has nothing recorded on it becomes a screen recorded
+// in that Space, because putting it there is what the Engineer said. Every room becomes a Space, hidden from volunteers
+// until an Engineer shows it. The files as they were are kept beside the new ones, named "before-rooms".
+function spacesToRooms() {
+  if (!Array.isArray(spaces) || !spaces.some(sp => sp && Array.isArray(sp.dests) && !Array.isArray(sp.order))) return;
+  let list;
+  try { list = cleanSpaces(spaces); } catch (e) { log('The saved spaces could not be read, so they were left as they are.'); spaces = null; return; }
+  for (const file of [SPACES_FILE, VENUE_FILE, PREFS_FILE]) {
+    const keep = file.replace(/\.json$/, '.before-rooms.json');
+    try { if (fs.existsSync(file) && !fs.existsSync(keep)) fs.copyFileSync(file, keep); } catch (e) {}
+  }
+  const key = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  // The rooms as they stood: the saved list, or what the page worked out when none was saved
+  let names = prefs.roomNames.slice();
+  if (!names.length) {
+    const sure = rooms.map(r => r.place), maybe = [];
+    eachPlace(p => { if (p) maybe.push(p); return p; });
+    const all = list.map(x => x.name).concat(sure, maybe);
+    names = sure.concat(maybe.filter(v => !all.some(o => key(o) !== key(v) && placeCut(v, o) !== null)));
+  }
+  const have = new Set(list.map(x => key(x.name)));
+  let made = 0;
+  for (const name of cleanRoomNames(names)) {
+    if (have.has(key(name)) || list.length >= 120) continue;
+    have.add(key(name));
+    let id = 'room-' + (key(name).slice(0, 30) || 'x'), n = 1;
+    while (list.some(x => x.id === id)) id = 'room-' + key(name).slice(0, 26) + '-' + (++n);
+    list.push({ id, name, order: [], confirm: false, hidden: true, modes: [], live: false, sources: [] });
+    made++;
+  }
+  let screens = 0, moved = 0, gear = 0;
+  for (const sp of list) for (const out of sp.order) {
+    const at = endOuts().filter(e => e[1] === out);
+    if (at.length) { if (!at.some(e => spaceOfPlace(e[0], list) === sp)) moved++; continue; }
+    if (equipmentOn(out)) { gear++; continue; }
+    let n = 1; while (disps.some(x => x.id === 'disp-' + n)) n++;
+    disps.push({ id: 'disp-' + n, kind: 'other', place: sp.name, name: '', ip: '', from: null, feed: out, st: unwatched() });
+    screens++;
+  }
+  spaces = list; prefs.roomNames = [];
+  fs.writeFileSync(SPACES_FILE, JSON.stringify(spaces, null, 1));
+  fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+  saveDisps(); saveVenue();
+  log('Spaces are now rooms. ' + screens + ' router output(s) that were in a space became screens recorded there, ' + made + ' room(s) became spaces hidden from volunteers, '
+    + moved + ' output(s) now show in the space where their device is, and ' + gear + ' feed other equipment and are no longer listed as screens. The files as they were are kept as *.before-rooms.json.');
+}
+tiesToList();
+spacesToRooms();
 const atem = new Atem();
 atem.on('error', () => {});
 atem.on('connected', () => { mixUp = true; mix = readMix(atem.state); changed(); });
 atem.on('disconnected', () => { mixUp = false; changed(); });
 atem.on('stateChanged', state => { mix = readMix(state); changed(); });
-atem.connect(String(core.switcher).split(':')[0]);
+if (core.switcher) atem.connect(String(core.switcher).split(':')[0]);
 
 // A room switcher that is an ATEM gets a second, ATEM-protocol connection for its streaming and recording state.
 // Like the main switcher's, it only listens to the state the switcher sends.
@@ -1275,11 +1464,12 @@ function ensureLive(r) {
 // What a router output feeds, when that is equipment and not a screen. Such an output is never changed from here:
 // changing it would change a recording, a stream, or what the switcher sees.
 function equipmentOn(out) {
-  if (out < (+((venue.ties || {}).routerToSwitcher) || 0)) return 'the switcher';
+  if (tieLists().to.some(p => p[0] === out)) return 'the switcher';
   if (decks.some(d => d.feed === out)) return 'a recorder';
   if (ndis.some(n => n.feed === out) || encs.some(e => e.feed === out)) return 'an encoder';
   if (convs.some(c => (c.feeds || []).includes(out))) return 'a converter';
   if ((venue.links || []).some(l => l.rtrOut === out)) return "a room's own switcher";
+  if (venue.cables.some(c => c.from.dev === 'rtr' && c.from.out === out)) return 'other equipment';
   return null;
 }
 const refuse = (status, text) => Object.assign(new Error(text), { status });
@@ -1287,8 +1477,9 @@ const refuse = (status, text) => Object.assign(new Error(text), { status });
 async function liveRoute(body, req) {
   const s = (spaces || []).find(x => x.id === body.space), out = body.out, src = body.src;
   if (!s || !s.live) throw refuse(403, 'Live changes are not turned on for that space.');
-  if (!Number.isInteger(out) || !s.dests.includes(out)) throw refuse(403, 'That screen is not in this space.');
+  if (!Number.isInteger(out) || !spaceDests(s).includes(out)) throw refuse(403, 'That screen is not in this space.');
   if (!Number.isInteger(src) || !s.sources.includes(src)) throw refuse(403, 'That source is not one an Engineer has allowed for this space.');
+  if (!core.router) throw refuse(503, 'There is no main router, so nothing was changed.');
   if (!rtr.up) throw refuse(503, 'The router is not answering, so nothing was changed.');
   if (out >= rtr.outL.length || src >= rtr.inL.length) throw refuse(422, 'The router has no such port.');
   const eq = equipmentOn(out);
@@ -1302,13 +1493,201 @@ async function liveRoute(body, req) {
     if (!td || !td.t.spaces.includes(s.id)) throw refuse(403, 'Enter a team PIN that includes this space first.');
     who = ', by the team "' + td.t.name + '"';
   }
+  // An output that was only listed in an older setup may not be a screen at all. Until an Engineer has said what it is,
+  // it is shown and not changed.
+  if (!mons.some(m => (m.feeds || []).includes(out)) && disps.filter(d => d.feed === out).every(bareScreen)) throw refuse(403, 'That screen was carried over from an older setup and has not been named yet. An Engineer names it on the Devices page first.');
   const was = rtr.route[out];
   if (was === src) return;
   await rtr.setRoute(out, src).catch(e => { throw refuse(502, e.message); });
   log('Live change in "' + s.name + '": router output ' + (out + 1) + ' went from input ' + (was + 1) + ' to input ' + (src + 1) + who + '.');
 }
+// Taking the main router or the main switcher out of the app. Nothing is sent to the device: the app stops listening
+// to it and forgets what was recorded against its ports, because those port numbers mean nothing without it. The files
+// as they were are first backed up, so it can be undone with Put back under Backups.
+function removeCore(which) {
+  const isR = which === 'rtr', word = isR ? 'router' : 'switcher';
+  if (isR ? !core.router : !core.switcher) throw new Error('There is no main ' + word + ' to remove.');
+  const dir = path.join(DATA, makeBackup('before-removing-main-' + word));
+  // The cables between the two need both ends
+  venue.ties = { toSwitcher: [], toRouter: [] };
+  const names = venue.niceNames && typeof venue.niceNames === 'object' ? venue.niceNames : null;
+  // A quick setting is a list of routes on the router and the switcher. The part that was on this device goes.
+  if (Array.isArray(spaces)) spaces.forEach(sp => { sp.modes = (sp.modes || []).map(m => ({ ...m, set: m.set.filter(e => e[0] !== which) })).filter(m => m.set.length); });
+  labelHistory = labelHistory.filter(h => (h.dev || 'rtr') !== which);
+  if (isR) {
+    rtr.stop(); core.router = null; rtr = absentHub();
+    // Everything recorded as a router port number
+    venue.links = [];
+    decks.forEach(d => { d.feed = null; d.returns = []; });
+    convs.forEach(c => { c.feeds = []; c.returns = []; });
+    mons.forEach(m => { m.feeds = []; });
+    encs.forEach(e => { e.feed = null; });
+    ndis.forEach(n => { n.feed = null; });
+    disps.forEach(d => { d.feed = null; });
+    ports = cleanPorts({ sw: ports.sw, rooms: ports.rooms });
+    panels = cleanPanels(panels.map(p => ({ ...p, normal: undefined, jacks: p.jacks.map(j => ({ label: j.label, to: j.to, none: j.none })) })));
+    if (Array.isArray(spaces)) spaces.forEach(sp => { sp.order = []; sp.sources = []; sp.live = false; });
+    normal = null;
+    venue.common = [];
+    if (names) { names.out = {}; names.src = {}; }
+    if (venue.places) delete venue.places.rtr;
+  } else {
+    sw.stop(); core.switcher = null; sw = absentHub(); mix = null; mixUp = false;
+    atem.disconnect().catch(() => {});
+    ports = cleanPorts({ plates: ports.plates, rtr: ports.rtr, rooms: ports.rooms });
+    if (normal) normal = { ...normal, SR: [] };
+    if (names) names.mix = {};
+    if (venue.places) delete venue.places.sw;
+    // A screen recorded on one of its outputs has nothing feeding it now
+    disps.forEach(d => { if (/^sw\|/.test(d.from || '')) d.from = null; });
+  }
+  saveDecks(); saveConvs(); saveMons(); saveNdis(); saveEncs(); saveDisps(); saveVenue();
+  fs.writeFileSync(PORTS_FILE, JSON.stringify(ports, null, 1));
+  fs.writeFileSync(PANELS_FILE, JSON.stringify(panels, null, 1));
+  fs.writeFileSync(LABELS_FILE, JSON.stringify(labelHistory, null, 1));
+  if (Array.isArray(spaces)) fs.writeFileSync(SPACES_FILE, JSON.stringify(spaces, null, 1));
+  if (normal) fs.writeFileSync(NORMAL_FILE, JSON.stringify(normal)); else { try { fs.unlinkSync(NORMAL_FILE); } catch (e) {} }
+  log('An engineer removed the main ' + word + ' from the app. Nothing was sent to it. The files as they were are in ' + dir + '.');
+}
+// ---------- every device has inputs and outputs ----------
+// The devices and what is recorded about their cabling, in the form device-kinds.js reads. From it come the devices
+// with their kinds, and every cable in the one shape, whichever older field it is kept in.
+function shape() {
+  const st = x => ({ ...x.st, id: x.id, place: x.place });
+  return { has: { rtr: !!core.router, sw: !!core.switcher }, places: venue.places, rtr, sw,
+    rooms: rooms.map(r => ({ id: r.id, place: r.place, model: r.st.model, name: r.st.name, inL: r.st.inL, outL: r.st.outL, route: r.st.route })),
+    decks: decks.map(d => ({ ...st(d), feed: d.feed, returns: d.returns })), convs: convs.map(c => ({ ...st(c), feeds: c.feeds, returns: c.returns })),
+    mons: mons.map(m => ({ ...st(m), feeds: m.feeds })), encs: encs.map(e => ({ ...st(e), feed: e.feed })),
+    ndis: ndis.map(n => ({ ...st(n), name: n.name, feed: n.feed })), disps: disps.map(d => ({ ...st(d), kind: d.kind, name: d.name, ip: d.ip, from: d.from, feed: d.feed })),
+    ties: venue.ties, links: venue.links, roomLinks: venue.roomLinks, cables: venue.cables };
+}
+const cablesNow = () => Kinds.cables(shape());
+// A device in a sentence: "the router", "the Chapel switcher", "the recorder REC-A"
+function devSay(v) {
+  if (typeof v === 'string') v = Kinds.devices(shape()).find(x => x.id === v);
+  if (!v) return 'a device that is no longer in the app';
+  if (v.id === 'rtr') return 'the router';
+  if (v.id === 'sw') return 'the switcher';
+  if (v.role === 'Room switcher') return 'the ' + v.place + ' switcher';
+  const word = v.k.word.toLowerCase(), name = v.k.name(v.d);
+  return name.toLowerCase() === word ? 'the ' + word + (v.place ? ' in ' + v.place : '') : 'the ' + word + ' ' + name;
+}
+// A list of router outputs kept in the order of a device's inputs. An input with no cable is a gap, kept as null,
+// so the inputs after it stay where they are; gaps at the end are dropped.
+function slotSet(list, i, v) {
+  while (list.length < i) list.push(null);
+  list[i] = v;
+  while (list.length && list[list.length - 1] === null) list.pop();
+}
+// Takes away whatever is recorded as plugged into one input, wherever that record is kept. An input whose number is
+// not known (a building feed to a room switcher, before its input is chosen) is found by the output it comes from.
+function cableDrop(to, from) {
+  const T = to.dev, i = to.in;
+  if (i === null) {
+    if (!from) return;
+    venue.cables = venue.cables.filter(c => !(c.to.dev === T && c.to.in === null && c.from.dev === from.dev && c.from.out === from.out));
+    if (from.dev === 'rtr') venue.links = venue.links.filter(l => !(l.room === T && l.input == null && l.rtrOut === from.out));
+    return;
+  }
+  venue.cables = venue.cables.filter(c => !(c.to.dev === T && c.to.in === i));
+  const t = tieLists();
+  if (T === 'rtr') {
+    if (t.back.some(p => p[1] === i)) venue.ties = { toSwitcher: t.to, toRouter: t.back.filter(p => p[1] !== i) };
+    decks.forEach(d => { d.returns = d.returns.filter(p => p !== i); });
+    convs.forEach(c => { c.returns = c.returns.filter(p => p !== i); });
+  } else if (T === 'sw') {
+    if (t.to.some(p => p[1] === i)) venue.ties = { toSwitcher: t.to.filter(p => p[1] !== i), toRouter: t.back };
+  } else if (rooms.some(r => r.id === T)) {
+    venue.links = venue.links.filter(l => !(l.room === T && l.input === i));
+    venue.roomLinks = venue.roomLinks.filter(l => !(l.to === T && l.input === i));
+  } else {
+    const one = [decks, encs, ndis].map(l => l.find(x => x.id === T)).find(Boolean), many = convs.find(x => x.id === T) || mons.find(x => x.id === T), dp = disps.find(x => x.id === T);
+    if (one && i === 0) one.feed = null;
+    if (many && i < many.feeds.length) slotSet(many.feeds, i, null);
+    if (dp && i === 0) { dp.feed = null; dp.from = null; }
+  }
+}
+// Records one cable: from an output of one device to an input of another. An input takes one cable, so whatever was
+// recorded there is replaced. An output is one cable too, so one that already goes somewhere is refused unless the
+// Engineer says to move it. The cable is kept in the older field where there is one for it, so that everything that
+// reads those fields (the spaces, the live changes, the pages about router ports) sees it; otherwise in venue.cables.
+function cableSet(body) {
+  const end = (e, key) => {
+    if (!e || typeof e.dev !== 'string') throw refuse(422, 'Choose both ends of the cable.');
+    const n = e[key] === null || e[key] === undefined || e[key] === '' ? null : +e[key];
+    if (n !== null && !(Number.isInteger(n) && n >= 0 && n < 10000)) throw refuse(422, 'Choose both ends of the cable.');
+    return { dev: e.dev, n };
+  };
+  const rm = body.action === 'cable-rm';
+  const g = end(body.to, 'in'), f = rm && !body.from ? { dev: g.dev, n: null } : end(body.from, 'out');
+  const all = Kinds.devices(shape()), a = all.find(v => v.id === f.dev), b = all.find(v => v.id === g.dev);
+  if (!a || !b) throw refuse(422, 'That device is no longer in the list.');
+  const from = { dev: a.id, out: f.n }, to = { dev: b.id, in: g.n };
+  if (rm) { cableDrop(to, from.out === null ? null : from); return; }
+  if (from.out === null || to.in === null) throw refuse(422, 'Choose both ends of the cable.');
+  if (from.dev === to.dev) throw refuse(422, 'A cable goes from one device to another. Choose a different device for the other end.');
+  let list = cablesNow();
+  // Every socket the device could have, not only the ones in use: a device that does not list its own is given up to eight
+  const outs = a.k.outs(a.d, 7), ins = b.k.ins(b.d, 7);
+  const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
+  if (!outs.length) throw refuse(422, cap(devSay(a)) + ' has no output to plug a cable into' + (a.k.ins(a.d, 0).length ? '.' : ', or has not reported its ports yet.'));
+  if (!ins.length) throw refuse(422, cap(devSay(b)) + ' has no input to plug a cable into' + (b.k.outs(b.d, 0).length ? '.' : ', or has not reported its ports yet.'));
+  if (from.out >= outs.length) throw refuse(422, cap(devSay(a)) + ' has no such output.');
+  if (to.in >= ins.length) throw refuse(422, cap(devSay(b)) + ' has no such input.');
+  if (list.some(c => c.from.dev === from.dev && c.from.out === from.out && c.to.dev === to.dev && c.to.in === to.in)) return;
+  // The output: one cable, to one place
+  if (from.dev === 'rtr') claimOut(from.out, to.dev, body.move);
+  const taken = list.filter(c => c.from.dev === from.dev && c.from.out === from.out && !(c.to.dev === to.dev && c.to.in === to.in));
+  if (taken.length && from.dev !== 'rtr' && body.move !== true) throw refuse(409, cap(devSay(a)) + ', output ' + (from.out + 1) + ', is already recorded as going to ' + taken.map(c => devSay(c.to.dev)).join(' and ') + '. An output is one cable, so it goes to one place.');
+  if (from.dev !== 'rtr') taken.forEach(c => cableDrop(c.to, c.from));
+  // The input: whatever was plugged into it is unplugged
+  cableDrop(to);
+  const F = from.dev, T = to.dev, o = from.out, i = to.in, t = tieLists(), isRoom = id => rooms.some(r => r.id === id);
+  const find = (lists, id) => lists.map(l => l.find(x => x.id === id)).find(Boolean);
+  const dp = disps.find(x => x.id === T);
+  let kept = false;
+  if (F === 'rtr') {
+    const one = find([decks, encs, ndis], T), many = find([convs, mons], T);
+    if (T === 'sw') { venue.ties = { toSwitcher: t.to.filter(p => p[0] !== o).concat([[o, i]]).sort((x, y) => x[0] - y[0]), toRouter: t.back }; kept = true; }
+    else if (isRoom(T) && !venue.links.some(l => l.room === T)) { venue.links.push({ room: T, rtrOut: o, input: i }); kept = true; }
+    else if (one && i === 0) { one.feed = o; kept = true; }
+    else if (many) { slotSet(many.feeds, i, o); kept = true; }
+    else if (dp) { dp.feed = o; dp.from = null; kept = true; }
+  } else if (T === 'rtr') {
+    const back = find([decks, convs], F);
+    if (F === 'sw') { venue.ties = { toSwitcher: t.to, toRouter: t.back.concat([[o, i]]).sort((x, y) => x[1] - y[1]) }; kept = true; }
+    // A recorder's or a converter's outputs all carry the same picture, so they are kept in the order they were recorded
+    else if (back && o <= back.returns.length) { back.returns.splice(o, 0, i); kept = true; }
+  } else if (dp) {
+    const numbered = F === 'sw' || isRoom(F);
+    if (numbered || (o === 0 && find([ndis, decks, convs], F))) { dp.from = numbered ? F + '|' + o : F; dp.feed = null; kept = true; }
+  } else if (isRoom(F) && isRoom(T)) { venue.roomLinks.push({ from: F, out: o, to: T, input: i }); kept = true; }
+  if (!kept) { if (dp) { dp.feed = null; dp.from = null; } venue.cables.push({ from, to }); }
+}
+// Whether a screen's recorded source still names a device in the app, and an output that device has
+function fromOk(from) {
+  if (typeof from !== 'string' || !from) return false;
+  const [id, o] = from.split('|'), n = o === undefined ? null : +o;
+  if (id === 'sw') return !!core.switcher && Number.isInteger(n) && n >= 0 && n < sw.outL.length;
+  const room = rooms.find(r => r.id === id);
+  if (room) return Number.isInteger(n) && n >= 0 && n < ((room.st && room.st.outL) || room.outL || []).length;
+  return n === null && (ndis.some(x => x.id === id) || decks.some(x => x.id === id) || convs.some(x => x.id === id));
+}
 async function deviceChange(body) {
   const place = String(body.place || '').trim().slice(0, 60);
+  if (body.action === 'remove' && (body.id === 'rtr' || body.id === 'sw')) {
+    if (body.confirm !== true) throw new Error('Confirm that the main ' + (body.id === 'rtr' ? 'router' : 'switcher') + ' is to be removed.');
+    removeCore(body.id);
+    lastBody = ''; changed();
+    return;
+  }
+  // A cable between any two devices, recorded or taken away
+  if (body.action === 'cable' || body.action === 'cable-rm') {
+    cableSet(body);
+    saveDecks(); saveConvs(); saveMons(); saveNdis(); saveEncs(); saveDisps(); saveVenue();
+    lastBody = ''; changed();
+    return;
+  }
   // NDI converters: their place, the name you give them (they report none without signing in), and removing them
   const nd = ndis.find(x => x.id === body.id);
   if (nd && body.action === 'remove') { disps.forEach(d => { if (d.from === nd.id) d.from = null; }); saveDisps(); }
@@ -1317,6 +1696,7 @@ async function deviceChange(body) {
     else if (body.action === 'ndi-feed') {
       const f = body.feed === null || body.feed === '' || body.feed === undefined ? null : +body.feed;
       if (f !== null && !(Number.isInteger(f) && f >= 0 && f < 1000)) throw new Error('Choose a router output.');
+      if (f !== null) claimOut(f, nd.id, body.move);
       nd.feed = f;
     }
     else if (body.action === 'ndi-name') nd.name = String(body.name || '').trim().slice(0, 60);
@@ -1350,6 +1730,7 @@ async function deviceChange(body) {
     if (!en) throw new Error('That encoder is no longer in the list.');
     const port = body.port === null || body.port === '' || body.port === undefined ? null : +body.port;
     if (port !== null && !(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router output.');
+    if (port !== null) claimOut(port, en.id, body.move);
     en.feed = port;
     saveEncs();
   } else if (body.action === 'screen-add') {
@@ -1372,15 +1753,22 @@ async function deviceChange(body) {
       dp.name = nm;
     }
     else {
-      // What is plugged into the display: a decoder on the network, a router output, or nothing recorded
-      const m = /^(ndi|out):(.+)$/.exec(String(body.src || ''));
+      // What is plugged into the display: an output of any device in the app, or nothing recorded. A router output is
+      // kept as a number in feed. Anything else is kept in from: a device's id, with the number of its output after a
+      // bar when the device has numbered outputs, as in "sw|1".
+      const m = /^(ndi|out|dev):(.+)$/.exec(String(body.src || ''));
       if (!m) { dp.from = null; dp.feed = null; }
+      else if (m[1] === 'dev') {
+        if (!fromOk(m[2])) throw new Error('That device or output is no longer in the list.');
+        dp.from = m[2]; dp.feed = null;
+      }
       else if (m[1] === 'ndi') {
         if (!ndis.some(n => n.id === m[2])) throw new Error('That decoder is no longer in the list.');
         dp.from = m[2]; dp.feed = null;
       } else {
         const port = +m[2];
         if (!(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router output.');
+        claimOut(port, dp.id, body.move);
         dp.feed = port; dp.from = null;
       }
     }
@@ -1400,7 +1788,7 @@ async function deviceChange(body) {
     if (!dk) throw new Error('That recorder is no longer in the list.');
     const port = body.port === null || body.port === '' ? null : +body.port;
     if (port !== null && !(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router port.');
-    if (body.action === 'deck-feed') dk.feed = port;
+    if (body.action === 'deck-feed') { if (port !== null) claimOut(port, dk.id, body.move); dk.feed = port; }
     else if (port === null) throw new Error('Choose a router port.');
     else if (body.action === 'deck-ret-add') { if (!dk.returns.includes(port)) dk.returns.push(port); }
     else dk.returns = dk.returns.filter(x => x !== port);
@@ -1415,7 +1803,7 @@ async function deviceChange(body) {
       const at = Number.isInteger(body.idx) && mn.feeds[body.idx] === port ? body.idx : mn.feeds.lastIndexOf(port);
       if (at >= 0) mn.feeds.splice(at, 1);
     } else if (mn.feeds.length >= 8) throw new Error('A monitor can have up to 8 inputs recorded.');
-    else mn.feeds.push(port);
+    else { claimOut(port, mn.id, body.move); mn.feeds.push(port); }
     saveMons();
   } else if (body.action === 'remove' && mons.some(x => x.id === body.id)) {
     const mn = mons.find(x => x.id === body.id);
@@ -1427,7 +1815,7 @@ async function deviceChange(body) {
     if (!cv) throw new Error('That converter is no longer in the list.');
     if (!(Number.isInteger(port) && port >= 0 && port < 1000)) throw new Error('Choose a router port.');
     if (body.op === 'rm') cv[list] = cv[list].filter(x => x !== port);
-    else if (!cv[list].includes(port)) cv[list].push(port);
+    else if (!cv[list].includes(port)) { if (list === 'feeds') claimOut(port, cv.id, body.move); cv[list].push(port); }
     saveConvs();
   } else if (body.action === 'remove' && convs.some(x => x.id === body.id)) {
     const cv = convs.find(x => x.id === body.id);
@@ -1439,6 +1827,33 @@ async function deviceChange(body) {
     dk.st.stop();
     decks = decks.filter(x => x !== dk);
     saveDecks();
+  } else if (body.action === 'tie-add' || body.action === 'tie-rm' || body.action === 'tie-fill') {
+    if (!core.router || !core.switcher) throw new Error('A cable between the router and the switcher needs both to be in the app.');
+    // The cables between the router and the switcher. "to" is router output to switcher input; "back" is switcher
+    // output to router input. Each is recorded one cable at a time; tie-fill records the first so many in port order,
+    // which is how most are built, and is only ever done because an Engineer chose it.
+    const to = body.dir === 'to', t = tieLists(), list = (to ? t.to : t.back).slice();
+    if (!to && body.dir !== 'back') throw new Error('Choose which way the cable runs.');
+    const int = (v, max) => Number.isInteger(v) && v >= 0 && v < max;
+    let next;
+    if (body.action === 'tie-fill') {
+      const n = +body.n;
+      if (!Number.isInteger(n) || n < 0 || n > 400) throw new Error('Enter how many cables there are.');
+      next = Array.from({ length: n }, (_, i) => (to ? [i, i + 1] : [i, i]));
+      if (to) for (let i = 0; i < n; i++) claimOut(i, 'sw', body.move);
+    } else if (body.action === 'tie-rm') {
+      const port = +body.port;
+      next = list.filter(p => p[to ? 0 : 1] !== port);
+    } else {
+      const a = +body.a, b = +body.b;
+      // a is the port the cable leaves, b the port it arrives on
+      if (!int(a, 1000) || !int(b, 10000) || (to && b < 1)) throw new Error('Choose both ends of the cable.');
+      if (to) claimOut(a, 'sw', body.move);
+      next = list.filter(p => p[0] !== a && p[1] !== b);
+      next.push([a, b]);
+      next.sort((x, y) => x[to ? 0 : 1] - y[to ? 0 : 1]);
+    }
+    venue.ties = { toSwitcher: to ? next : t.to, toRouter: to ? t.back : next };
   } else if (body.action === 'room-link') {
     // Which router output feeds a room's switcher, and which of its inputs that lands on
     const r = rooms.find(x => x.id === body.id);
@@ -1447,6 +1862,7 @@ async function deviceChange(body) {
     const out = port(body.rtrOut), inp = port(body.input);
     if (out !== null && !(Number.isInteger(out) && out >= 0 && out < 1000)) throw new Error('Choose a router output.');
     if (inp !== null && !(Number.isInteger(inp) && inp >= 0 && inp < 1000)) throw new Error('Choose a switcher input.');
+    if (out !== null) claimOut(out, r.id, body.move);
     const at = venue.links.findIndex(l => l.room === r.id);
     if (out === null) { if (at >= 0) venue.links.splice(at, 1); }
     else if (at >= 0) venue.links[at] = { room: r.id, rtrOut: out, input: inp };
@@ -1484,7 +1900,7 @@ async function deviceChange(body) {
       const m = await probeNdi(ip, 3000);
       if (!m.model) throw new Error('No Magewell converter answered at that address.');
       let n = 1; while (ndis.some(x => x.id === 'ndi-' + n)) n++;
-      ndis.push({ id: 'ndi-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, st: magewell(ip, changed) });
+      ndis.push({ id: 'ndi-' + n, place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, st: WATCH.magewell(ip, changed) });
       saveNdis(); saveVenue(); lastBody = ''; changed();
       return;
     }
@@ -1492,7 +1908,7 @@ async function deviceChange(body) {
       const d = await probeDisp(ip, 3000);
       if (!d.isDisp) throw new Error('No Samsung display answered at that address.');
       let n = 1; while (disps.some(x => x.id === 'disp-' + n)) n++;
-      disps.push({ id: 'disp-' + n, kind: 'display', place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: display(ip, changed, null, () => keepDisps()) });
+      disps.push({ id: 'disp-' + n, kind: 'display', place: place || '', name: String(body.name || '').trim().slice(0, 60), ip, from: null, feed: null, st: WATCH.screen(ip, changed, null, () => keepDisps()) });
       saveDisps(); saveVenue(); lastBody = ''; changed();
       return;
     }
@@ -1500,7 +1916,7 @@ async function deviceChange(body) {
       const e = await probeEnc(ip, 3000);
       if (!e.isEnc) throw new Error(e.model ? 'That address answered as ' + e.model + ', which is not a Streaming Encoder.' : 'No Streaming Encoder answered at that address.');
       let n = 1; while (encs.some(x => x.id === 'enc-' + n)) n++;
-      encs.push({ id: 'enc-' + n, place: place || venue.places.rtr || '', ip, feed: null, st: streamEncoder(ip, changed) });
+      encs.push({ id: 'enc-' + n, place: place || venue.places.rtr || '', ip, feed: null, st: WATCH.streamenc(ip, changed) });
       saveEncs(); saveVenue(); lastBody = ''; changed();
       return;
     }
@@ -1508,7 +1924,7 @@ async function deviceChange(body) {
       const m = await probeMon(ip, 2500);
       if (!m.model) throw new Error('No SmartView monitor answered at that address.');
       let n = 1; while (mons.some(x => x.id === 'mon-' + n)) n++;
-      mons.push({ id: 'mon-' + n, place: place || '', ip, feeds: guessMonFeeds(m.name), st: smartview(ip, changed) });
+      mons.push({ id: 'mon-' + n, place: place || '', ip, feeds: [], st: WATCH.smartview(ip, changed) });
       saveMons(); saveVenue(); lastBody = ''; changed();
       return;
     }
@@ -1516,8 +1932,7 @@ async function deviceChange(body) {
       const c = await probeConv(ip, 2500);
       if (!c.model) throw new Error('No Teranex converter answered at that address.');
       let n = 1; while (convs.some(x => x.id === 'conv-' + n)) n++;
-      const links = guessConvLinks(n);
-      convs.push({ id: 'conv-' + n, place: place || venue.places.rtr || '', ip, feeds: links.feeds, returns: links.returns, st: teranex(ip, changed) });
+      convs.push({ id: 'conv-' + n, place: place || venue.places.rtr || '', ip, feeds: [], returns: [], st: WATCH.teranex(ip, changed) });
       saveConvs(); saveVenue(); lastBody = ''; changed();
       return;
     }
@@ -1525,24 +1940,26 @@ async function deviceChange(body) {
       const d = await probeDeck(ip, 2500);
       if (!isDeck(d)) throw new Error(d.model ? 'That address answered as ' + d.model + ', which is not a HyperDeck recorder.' : 'No recorder answered at that address.');
       let n = 1; while (decks.some(x => x.id === 'rec-' + n)) n++;
-      const links = guessDeckLinks(n);
-      decks.push({ id: 'rec-' + n, place: place || venue.places.rtr || '', ip, feed: links.feed, returns: links.returns, st: deck(ip, changed) });
+      decks.push({ id: 'rec-' + n, place: place || venue.places.rtr || '', ip, feed: null, returns: [], st: WATCH.hyperdeck(ip, changed) });
       saveDecks(); saveVenue(); lastBody = ''; changed();
       return;
     }
     const found = await probe(ip, 2500);
     if (!found.present) throw new Error(found.answered ? 'Something answered at that address, but it is not a router or switcher.' : 'Nothing answered at that address.');
-    if (body.role === 'router') { rtr.stop(); core.router = ip; rtr = hub(ip, changed); if (place) venue.places.rtr = place; }
+    // The main router or switcher: this adds one where there is none, and replaces the one there is
+    if (body.role === 'router') { rtr.stop(); log('An engineer ' + (core.router ? 'replaced the main router with' : 'added a main router at') + ' ' + ip + '.'); core.router = ip; rtr = WATCH.videohub(ip, changed); if (place) venue.places.rtr = place; }
     else if (body.role === 'switcher') {
-      sw.stop(); core.switcher = ip; sw = hub(ip, changed); mix = null; mixUp = false; if (place) venue.places.sw = place;
-      atem.disconnect().catch(() => {}).then(() => atem.connect(ip));
+      const had = !!core.switcher;
+      log('An engineer ' + (had ? 'replaced the main switcher with' : 'added a main switcher at') + ' ' + ip + '.');
+      sw.stop(); core.switcher = ip; sw = WATCH.atem(ip, changed); mix = null; mixUp = false; if (place) venue.places.sw = place;
+      (had ? atem.disconnect().catch(() => {}) : Promise.resolve()).then(() => atem.connect(String(ip).split(':')[0]));
     } else {
       if (!place) throw new Error('Enter where the device is.');
       const base = 'room-' + (place.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'device');
       let id = base, n = 2;
       while (rooms.some(x => x.id === id)) id = base + '-' + n++;
       venue.rooms.push({ id, place, ip });
-      rooms.push({ id, place, ip, st: hub(ip, changed) });
+      rooms.push({ id, place, ip, st: WATCH.videohub(ip, changed) });
     }
   } else throw new Error('Unknown request.');
   saveVenue();
@@ -1550,7 +1967,154 @@ async function deviceChange(body) {
   changed();
 }
 
-http.createServer((req, res) => {
+// Starting over. An Engineer clears what the app has recorded, at one of three levels. Every data file is first copied
+// into a dated folder beside the others, so a reset can be undone by copying them back. Nothing is sent to any device:
+// a reset only forgets what was recorded here.
+//   spaces   the spaces, teams, quick settings, Normal service and floor plan pins
+//   records  those, and every device but the main router and switcher (where there are any), the ties, cabling, ports, plates, patch panels,
+//            the floor plan and the label history
+//   factory  everything, including the two main addresses and the Engineer PIN: the app opens as a new install
+const RESET_LEVELS = ['spaces', 'records', 'factory'];
+// Backups. A backup is a folder beside the data files holding a copy of every one of them, named for when and why it
+// was made. An Engineer makes one with a button, the app makes one on a schedule, and one is always made before a reset
+// or a restore. Scheduled backups keep only the newest few; the others stay until an Engineer deletes them.
+const dataFiles = () => [VENUE_FILE, MW_FILE, FLOOR_FILE, FLOOR_IMG, SPACES_FILE, PREFS_FILE, AUTH_FILE, TEAMS_FILE, TEAM_DEVICES_FILE, PORTS_FILE, PANELS_FILE, LABELS_FILE, NORMAL_FILE];
+const BACKUP_NAME = /^backup-(\d{4}-\d\d-\d\d)-(\d\d)-(\d\d)-(\d\d)(?:-\d+)?-(manual|scheduled|before-reset|before-restore|before-removing-main-router|before-removing-main-switcher)$/;
+function makeBackup(why) {
+  const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+  let name = 'backup-' + stamp + '-' + why;
+  for (let i = 2; fs.existsSync(path.join(DATA, name)); i++) name = 'backup-' + stamp + '-' + i + '-' + why;
+  const dir = path.join(DATA, name);
+  fs.mkdirSync(dir, { recursive: true });
+  // The copy is checked. If one file did not copy whole, the caller goes no further.
+  for (const file of dataFiles()) {
+    if (!fs.existsSync(file)) continue;
+    const to = path.join(dir, path.basename(file));
+    fs.copyFileSync(file, to);
+    if (fs.statSync(to).size !== fs.statSync(file).size) throw new Error('The backup could not be made, so nothing was changed.');
+  }
+  return name;
+}
+// What a backup holds, read from its own files, so the list can say more than a date
+function backupInfo(name) {
+  const m = BACKUP_NAME.exec(name);
+  if (!m) return null;
+  const dir = path.join(DATA, name), read = file => { try { return JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch (e) { return null; } };
+  let files = [];
+  try { if (!fs.statSync(dir).isDirectory()) return null; files = fs.readdirSync(dir); } catch (e) { return null; }
+  const v = read('venue.json') || {}, sp = read('spaces.json'), tm = read('teams.json');
+  const count = k => (Array.isArray(v[k]) ? v[k].length : 0);
+  return {
+    name, why: m[5], at: m[1] + 'T' + m[2] + ':' + m[3] + ':' + m[4] + 'Z', files: files.length,
+    main: !!(v.core && (v.core.router || v.core.switcher)),
+    devices: ['rooms', 'decks', 'convs', 'mons', 'ndis', 'encs'].reduce((n, k) => n + count(k), 0) + (Array.isArray(v.disps) ? v.disps.filter(d => !(d.kind === 'other' && !d.ip && !d.name)).length : 0),
+    spaces: Array.isArray(sp) ? sp.length : 0, teams: Array.isArray(tm) ? tm.length : 0, pin: files.includes('auth.json'),
+  };
+}
+function listBackups() {
+  let names = [];
+  try { names = fs.readdirSync(DATA); } catch (e) {}
+  return names.map(backupInfo).filter(Boolean).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.name < b.name ? 1 : -1));
+}
+const backupDir = name => {
+  if (typeof name !== 'string' || !backupInfo(name)) throw new Error('That backup is not in the list any more.');
+  return path.join(DATA, name);
+};
+function deleteBackup(name) { fs.rmSync(backupDir(name), { recursive: true, force: true }); log('Backup ' + name + ' was deleted.'); }
+// The schedule. It has its own file, which is not part of a backup, so restoring an old setup does not change it.
+const PLAN_FILE = dataFile('backup-plan.json');
+let plan = { every: 'off', at: '03:00', day: 0, keep: 14, last: '' };
+const cleanPlan = raw => ({
+  every: ['off', 'daily', 'weekly'].includes(raw && raw.every) ? raw.every : 'off',
+  at: raw && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.at) ? raw.at : '03:00',
+  day: raw && Number.isInteger(raw.day) && raw.day >= 0 && raw.day <= 6 ? raw.day : 0,
+  keep: raw && Number.isInteger(raw.keep) && raw.keep >= 1 && raw.keep <= 365 ? raw.keep : 14,
+  last: raw && typeof raw.last === 'string' ? raw.last.slice(0, 40) : '',
+});
+try { plan = cleanPlan(JSON.parse(fs.readFileSync(PLAN_FILE, 'utf8'))); } catch (e) {}
+const savePlan = () => fs.writeFileSync(PLAN_FILE, JSON.stringify(plan));
+// Only the newest scheduled backups are kept. Backups made by hand, or before a reset or a restore, are never removed here.
+function pruneBackups() {
+  listBackups().filter(b => b.why === 'scheduled').slice(plan.keep).forEach(b => { try { deleteBackup(b.name); } catch (e) {} });
+}
+// The latest time the schedule says a backup was due, at or before now, by the clock of the computer the app runs on
+function lastDue(now) {
+  const [h, m] = plan.at.split(':').map(Number), d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  if (plan.every === 'weekly') d.setDate(d.getDate() - ((d.getDay() - plan.day + 7) % 7));
+  if (d > now) d.setDate(d.getDate() - (plan.every === 'weekly' ? 7 : 1));
+  return d;
+}
+// True when every data file is the same as in the newest backup, so another copy would add nothing
+function sameAsNewest() {
+  const newest = listBackups()[0];
+  if (!newest) return false;
+  const dir = path.join(DATA, newest.name);
+  return dataFiles().every(file => {
+    const copy = path.join(dir, path.basename(file)), a = fs.existsSync(file), b = fs.existsSync(copy);
+    return a === b && (!a || fs.readFileSync(file).equals(fs.readFileSync(copy)));
+  });
+}
+function backupTick() {
+  if (plan.every === 'off') return;
+  const now = new Date(), due = lastDue(now);
+  if (plan.last && new Date(plan.last) >= due) return;
+  try {
+    if (sameAsNewest()) log('Scheduled backup skipped: nothing has changed since the last backup.');
+    else { const name = makeBackup('scheduled'); log('Scheduled backup made: ' + name + '.'); pruneBackups(); }
+    plan.last = now.toISOString(); savePlan();
+  } catch (e) { log('The scheduled backup could not be made: ' + e.message); }
+}
+const backupTimer = setInterval(backupTick, +process.env.VENUE_BACKUP_TICK_MS || 60000);
+backupTimer.unref();
+// Putting a backup back. The setup as it is now is backed up first. The Engineer PIN in use now is kept, so nobody is
+// locked out by an old PIN; the backup's PIN comes back only when none is set now. Nothing is sent to any device.
+function restoreBackup(name) {
+  const from = backupDir(name), keepPin = fs.existsSync(AUTH_FILE);
+  const before = makeBackup('before-restore');
+  for (const file of dataFiles()) {
+    if (keepPin && file === AUTH_FILE) continue;
+    const copy = path.join(from, path.basename(file));
+    if (fs.existsSync(copy)) fs.copyFileSync(copy, file);
+    else { try { fs.unlinkSync(file); } catch (e) {} }
+  }
+  log('Backup ' + name + ' was put back. The setup as it was just before is in ' + path.join(DATA, before) + '. Starting again.');
+  return before;
+}
+function startOver(level) {
+  const name = makeBackup('before-reset'), dir = path.join(DATA, name);
+  const drop = file => { try { fs.unlinkSync(file); } catch (e) {} };
+  fs.writeFileSync(SPACES_FILE, '[]');
+  [TEAMS_FILE, TEAM_DEVICES_FILE, NORMAL_FILE].forEach(drop);
+  if (fs.existsSync(FLOOR_FILE)) fs.writeFileSync(FLOOR_FILE, JSON.stringify({ ...floor, pins: {}, v: (floor.v || 0) + 1 }));
+  if (level !== 'spaces') {
+    [MW_FILE, FLOOR_FILE, FLOOR_IMG, PORTS_FILE, PANELS_FILE, LABELS_FILE].forEach(drop);
+    fs.writeFileSync(VENUE_FILE, JSON.stringify({ core: { router: core.router, switcher: core.switcher } }, null, 2) + '\n');
+    fs.writeFileSync(PREFS_FILE, JSON.stringify({ ...prefs, hideRooms: [], roomNames: [] }));
+  }
+  if (level === 'factory') [VENUE_FILE, AUTH_FILE, PREFS_FILE, PLAN_FILE].forEach(drop);
+  log('Start over (' + level + '): what was recorded has been cleared. The files as they were are in ' + dir + '. Starting again.');
+  return name;
+}
+// After a reset the app starts again in a fresh process, the way first-time setup does, and this one only waits for it.
+// From here this process must never write a file again: it still holds everything that was just cleared.
+function restartFresh() {
+  clearInterval(backupTimer);
+  if (process.env.VENUE_RESTART === 'exit') { setTimeout(() => process.exit(0), 200); return; }
+  for (const k of ['writeFileSync', 'copyFileSync', 'renameSync', 'unlinkSync', 'appendFileSync', 'mkdirSync']) fs[k] = () => {};
+  const quiet = fn => { try { const p = fn(); if (p && p.catch) p.catch(() => {}); } catch (e) {} };
+  quiet(() => rtr.stop()); quiet(() => sw.stop()); quiet(() => atem.disconnect());
+  rooms.forEach(r => { quiet(() => r.st.stop()); quiet(() => r.atem && r.atem.disconnect()); });
+  [decks, convs, mons, ndis, encs, disps].forEach(list => list.forEach(d => quiet(() => d.st.stop())));
+  web.close(() => {
+    const child = require('child_process').spawn(process.execPath, process.argv.slice(1), { stdio: 'inherit' });
+    child.on('exit', code => process.exit(code == null ? 1 : code));
+    const stop = () => { child.kill(); };
+    process.on('SIGTERM', stop); process.on('SIGINT', stop);
+  });
+  if (web.closeAllConnections) setTimeout(() => web.closeAllConnections(), 500);
+}
+const web = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   if (((req.method === 'POST' && GUARDED.includes(url)) || url === '/scan') && !isEngineer(req)) { res.writeHead(401); res.end('Engineer view is locked.'); return; }
   if (url === '/events') {
@@ -1627,7 +2191,9 @@ http.createServer((req, res) => {
     return;
   }
   if (url === '/normal' && req.method === 'POST') {
-    if (!rtr.up || !sw.up || !rtr.route.length || !sw.route.length) { res.writeHead(503); res.end('Devices not connected'); return; }
+    // Normal service is what the router sends to each screen, and what the switcher sends back to it when there is one
+    if (!core.router) { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('There is no main router, so there are no routes to save as Normal service.'); return; }
+    if (!rtr.up || !rtr.route.length || (core.switcher && (!sw.up || !sw.route.length))) { res.writeHead(503); res.end('Devices not connected'); return; }
     normal = { RR: rtr.route.slice(), SR: sw.route.slice(), saved: new Date().toISOString() };
     fs.writeFileSync(NORMAL_FILE, JSON.stringify(normal));
     res.writeHead(204); res.end();
@@ -1664,7 +2230,7 @@ http.createServer((req, res) => {
   if (url === '/devices' && req.method === 'POST') {
     readBody(req, 4096).then(buf => deviceChange(JSON.parse(buf.toString('utf8')) || {}))
       .then(() => { res.writeHead(204); res.end(); })
-      .catch(e => { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(e && e.message ? e.message : 'That did not work.'); });
+      .catch(e => { res.writeHead(e && e.status === 409 ? 409 : 422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(e && e.message ? e.message : 'That did not work.'); });
     return;
   }
   if (url === '/route' && req.method === 'POST') {
@@ -1725,7 +2291,17 @@ http.createServer((req, res) => {
   if (url === '/auth/touch' && req.method === 'POST') { res.writeHead(authCfg && sessionOf(req) ? 204 : 401); res.end(); return; }
   if (url === '/spaces' && req.method === 'POST') {
     readBody(req, 256 * 1024).then(buf => {
-      spaces = cleanSpaces(JSON.parse(buf.toString('utf8')));
+      const was = spaces || [], next = cleanSpaces(JSON.parse(buf.toString('utf8')));
+      // Nothing is kept against a main router or switcher that is not in the app
+      next.forEach(sp => {
+        if (!core.router) { sp.order = []; sp.sources = []; sp.live = false; }
+        if (!core.router || !core.switcher) sp.modes = (sp.modes || []).map(m => ({ ...m, set: m.set.filter(e => (e[0] === 'rtr' ? core.router : core.switcher)) })).filter(m => m.set.length);
+      });
+      // A Space is a room, so a new name for it is a new name for the room: every place in it follows
+      let renamed = 0;
+      next.forEach(sp => { const old = was.find(x => x.id === sp.id); if (old && old.name !== sp.name) renamed += renameRoom(old.name, sp.name, was); });
+      spaces = next;
+      if (renamed) savePlaces();
       // A team does not keep a space that is gone
       let dropped = false;
       teams.forEach(t => { const keep = t.spaces.filter(id => spaces.some(s => s.id === id)); if (keep.length !== t.spaces.length) { t.spaces = keep; dropped = true; } });
@@ -1763,6 +2339,8 @@ http.createServer((req, res) => {
   if (url === '/panels' && req.method === 'POST') {
     readBody(req, 512 * 1024).then(buf => {
       panels = cleanPanels(JSON.parse(buf.toString('utf8')));
+      // Without a main router a jack has no router port to be patched to, so only its label and where it goes are kept
+      if (!core.router) panels = cleanPanels(panels.map(p => ({ ...p, normal: undefined, jacks: p.jacks.map(j => ({ label: j.label, to: j.to, none: j.none })) })));
       fs.writeFileSync(PANELS_FILE, JSON.stringify(panels, null, 1));
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad patch panel list'); });
@@ -1778,12 +2356,43 @@ http.createServer((req, res) => {
       for (const e of Array.isArray(raw.set) ? raw.set.slice(0, 2000) : []) {
         if (!e || (e.dir !== 'in' && e.dir !== 'out') || !Number.isInteger(e.port)) continue;
         const dev = e.dev === undefined || e.dev === 'rtr' ? next.rtr : e.dev === 'sw' ? next.sw : rooms.some(r => r.id === e.dev) ? (next.rooms[e.dev] = next.rooms[e.dev] || { in: {}, out: {} }) : null;
+        // A port of a main router or switcher that is not in the app is not recorded
+        if ((dev === next.rtr && !core.router) || (dev === next.sw && !core.switcher)) continue;
         if (dev) dev[e.dir][e.port] = e;
       }
       ports = cleanPorts(next);
       fs.writeFileSync(PORTS_FILE, JSON.stringify(ports, null, 1));
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad port list'); });
+    return;
+  }
+  if (url === '/backups' && req.method === 'POST') {
+    readBody(req, 2048).then(buf => {
+      const b = JSON.parse(buf.toString('utf8')) || {};
+      const out = extra => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ backups: listBackups(), plan: { every: plan.every, at: plan.at, day: plan.day, keep: plan.keep, last: plan.last }, ...extra })); };
+      if (b.action === 'list') return out();
+      if (b.action === 'make') { const made = makeBackup('manual'); log('Backup made by an Engineer: ' + made + '.'); return out({ made }); }
+      if (b.action === 'delete') { deleteBackup(b.name); return out(); }
+      if (b.action === 'plan') { plan = { ...cleanPlan(b), last: plan.last }; savePlan(); pruneBackups(); return out(); }
+      if (b.action === 'restore') {
+        if (b.confirm !== 'RESTORE') throw new Error('Type RESTORE in capitals to confirm.');
+        const before = restoreBackup(b.name);
+        out({ before });
+        return restartFresh();
+      }
+      throw new Error('That is not something a backup can do.');
+    }).catch(e => { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(e && e.message ? e.message : 'Nothing was changed.'); });
+    return;
+  }
+  if (url === '/reset' && req.method === 'POST') {
+    readBody(req, 1024).then(buf => {
+      const b = JSON.parse(buf.toString('utf8')) || {};
+      if (!RESET_LEVELS.includes(b.level)) throw new Error('Choose what to clear.');
+      if (b.confirm !== 'RESET') throw new Error('Type RESET in capitals to confirm.');
+      const backup = startOver(b.level);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ backup }));
+      restartFresh();
+    }).catch(e => { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(e && e.message ? e.message : 'Nothing was cleared.'); });
     return;
   }
   if (url === '/prefs' && req.method === 'POST') {
@@ -1833,10 +2442,12 @@ http.createServer((req, res) => {
     const snapNow = isEngineer(req) ? lastJson : lastPublic;
     if (!snapNow) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2"><title>Venue Router</title></head><body style="font-family:system-ui,sans-serif;padding:2rem"><h1 style="font-size:1.2rem">Connecting to the router and switcher</h1><p>This page will load by itself once both answer. If it stays here, check that they are switched on and reachable from this computer.</p></body></html>');
+      res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2"><title>Venue Router</title></head><body style="font-family:system-ui,sans-serif;padding:2rem"><h1 style="font-size:1.2rem">Connecting to ' + (core.router && core.switcher ? 'the router and switcher' : core.router ? 'the router' : core.switcher ? 'the switcher' : 'your devices') + '</h1><p>This page will load by itself once ' + (core.router && core.switcher ? 'both answer' : 'it is ready') + '. If it stays here, check that ' + (core.router && core.switcher ? 'they are' : 'it is') + ' switched on and reachable from this computer.</p></body></html>');
       return;
     }
+    // The device kinds are put in the same way, so the page reads the records exactly as the server does.
     const html = fs.readFileSync(path.join(__dirname, 'venue-router.html'), 'utf8')
+      .replace('<script id="kinds"></script>', () => '<script>' + fs.readFileSync(path.join(__dirname, 'device-kinds.js'), 'utf8') + '</script>')
       .replace(/<script id="snap" type="application\/json">[\s\S]*?<\/script>/, () => '<script>window.VENUE_LIVE=1</script><script id="snap" type="application/json">' + snapNow.replace(/</g, '\\u003c') + '</script>');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">' + html + '</body></html>');
@@ -1845,7 +2456,9 @@ http.createServer((req, res) => {
   res.writeHead(404); res.end('Not found');
 }).listen(PORT, HOST, () => {
   const shared = HOST !== '127.0.0.1' && HOST !== 'localhost' && HOST !== '::1';
-  log(`Venue Router is watching ${core.router} and ${core.switcher} at http://${HOST}:${PORT}`);
+  log('Venue Router is ' + (core.router || core.switcher ? 'watching ' + [core.router && 'the router at ' + core.router, core.switcher && 'the switcher at ' + core.switcher].filter(Boolean).join(' and ') : 'running with no main router or switcher') + `, at http://${HOST}:${PORT}`);
+  // With no main router or switcher nothing may ever report, so the first state is sent from here
+  changed();
   log(shared ? 'Open to the network: other devices can reach it at this computer\'s address on port ' + PORT + '.' : 'Only reachable from this computer. Set HOST=0.0.0.0 to open it to the network.');
   if (shared && !authCfg) log('No Engineer PIN is set. Until one is, Engineer view only works on this computer.');
 });

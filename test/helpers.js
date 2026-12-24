@@ -36,18 +36,24 @@ function feed(base, cookie) {
   });
 }
 
-// rooms is a list of { id, place }: each gets a pretend switcher of its own
-async function startApp({ ports = fixture.ports(), decks = [], rooms = [], ndis = [], mons = [], encs = [], disps = [], env: extra = {} } = {}) {
+// rooms is a list of { id, place }: each gets a pretend switcher of its own.
+// router: false or switcher: false starts a venue without that one. The pretend device is still there, so a test can
+// add it later and can check that nothing was ever written to it; the app is just not told its address.
+// venue adds to, or replaces, what is written to venue.json: an older setup's own fields, or recorded cables.
+async function startApp({ ports = fixture.ports(), decks = [], convs = [], venue = {}, rooms = [], ndis = [], mons = [], encs = [], disps = [], spaces = fixture.spaces(), prefs = null, env: extra = {}, router = true, switcher = true, panels = null } = {}) {
   const rtr = await startHub(fixture.router()), sw = await startHub(fixture.switcher());
   const roomHubs = [];
   for (const r of rooms) roomHubs.push(await startHub(fixture.switcher()));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'venue-router-test-'));
   fs.writeFileSync(path.join(dir, 'venue.json'), JSON.stringify({
-    places: { rtr: 'Rack', sw: 'Rack' }, core: { router: '127.0.0.1:' + rtr.port, switcher: '127.0.0.1:' + sw.port },
-    ties: fixture.ties, rooms: rooms.map((r, i) => ({ id: r.id, place: r.place, ip: '127.0.0.1:' + roomHubs[i].port })), decks, convs: [], mons, ndis, encs, disps, encs, links: [],
+    places: { ...(router ? { rtr: 'Rack' } : {}), ...(switcher ? { sw: 'Rack' } : {}) }, core: { router: router ? '127.0.0.1:' + rtr.port : null, switcher: switcher ? '127.0.0.1:' + sw.port : null },
+    ties: router && switcher ? fixture.ties : undefined, rooms: rooms.map((r, i) => ({ id: r.id, place: r.place, ip: '127.0.0.1:' + roomHubs[i].port })), decks, convs, mons, ndis, encs, disps, encs, links: [], ...venue,
   }));
-  fs.writeFileSync(path.join(dir, 'spaces.json'), JSON.stringify(fixture.spaces()));
+  // The fixture's spaces are in the form saved before a Space was a room, so every start also runs the one-time move
+  if (spaces) fs.writeFileSync(path.join(dir, 'spaces.json'), JSON.stringify(spaces));
+  if (prefs) fs.writeFileSync(path.join(dir, 'prefs.json'), JSON.stringify(prefs));
   if (ports) fs.writeFileSync(path.join(dir, 'ports.json'), JSON.stringify(ports));
+  if (panels) fs.writeFileSync(path.join(dir, 'panels.json'), JSON.stringify(panels));
   const port = await freePort(), base = 'http://127.0.0.1:' + port;
   // The switcher's own protocol has no pretend device, so the server is handed a stand-in for the library that speaks it
   const atemLog = path.join(dir, 'atem-calls.log');
@@ -67,7 +73,7 @@ async function startApp({ ports = fixture.ports(), decks = [], rooms = [], ndis 
   // Ready once the feed has the router's labels in it. If the server stops or never answers, say so and leave nothing running.
   const until = Date.now() + 15000;
   for (;;) {
-    try { const f = await feed(base); if (f.rtr && f.rtr.inL.length && f.conn.mix) break; } catch (e) {}
+    try { const f = await feed(base); if (f.rtr && (!router || f.rtr.inL.length) && (!switcher || f.conn.mix)) break; } catch (e) {}
     if (exited || Date.now() > until) {
       await cleanUp();
       throw new Error((exited ? 'The server stopped as soon as it started. Has "npm ci" been run?' : 'The server did not start in 15 seconds.') + '\n' + log);
@@ -75,8 +81,9 @@ async function startApp({ ports = fixture.ports(), decks = [], rooms = [], ndis 
     await new Promise(r => setTimeout(r, 150));
   }
   return {
-    base, dir, rtr, sw,
+    base, dir, rtr, sw, roomHubs,
     log: () => log,
+    exited: () => exited,
     get: (url, opts) => request(base, 'GET', url, opts),
     post: (url, body, opts) => request(base, 'POST', url, { body, ...opts }),
     feed: cookie => feed(base, cookie),
@@ -87,4 +94,31 @@ async function startApp({ ports = fixture.ports(), decks = [], rooms = [], ndis 
   };
 }
 
-module.exports = { startApp };
+// The server alone on a data folder, with nothing written into it first: for first-time setup, where there is no
+// venue.json yet. It is not waited for; the test asks it what it needs. VENUE_RESTART=exit makes the server stop where
+// it would start itself again, so the test can start the next one. typed is what a person typed after "node server.js".
+async function startBare(dir, extra = {}, typed = []) {
+  const port = await freePort(), base = 'http://127.0.0.1:' + port;
+  const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1', VENUE_ATEM_MODULE: path.join(__dirname, 'stand-in-atem.js'), VENUE_TEST_ATEM_INPUTS: JSON.stringify(fixture.switcher().inL), VENUE_UPDATE_URL: 'off', VENUE_RESTART: 'exit', ...extra };
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), ...typed, '--data=' + dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '', exited = false;
+  child.stdout.on('data', d => (log += d));
+  child.stderr.on('data', d => (log += d));
+  const gone = new Promise(r => child.once('exit', () => { exited = true; r(); }));
+  // Up once it answers anything at all
+  const until = Date.now() + 15000;
+  for (;;) {
+    try { await request(base, 'GET', '/'); break; } catch (e) {}
+    if (exited || Date.now() > until) { if (!exited) child.kill(); await gone; throw new Error('The server did not start.\n' + log); }
+    await new Promise(r => setTimeout(r, 100));
+  }
+  return {
+    base, log: () => log, exited: () => exited, gone,
+    get: (url, opts) => request(base, 'GET', url, opts),
+    post: (url, body, opts) => request(base, 'POST', url, { body, ...opts }),
+    feed: cookie => feed(base, cookie),
+    stop: async () => { if (!exited) child.kill(); await gone; },
+  };
+}
+
+module.exports = { startApp, startBare };

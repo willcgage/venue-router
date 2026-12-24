@@ -1,7 +1,8 @@
 // Read-only snapshot of a VideoHub router and an ATEM switcher over the Videohub Ethernet Protocol (TCP 9990).
+// Either can be missing: a venue with only one of them, or with neither, still gets a snapshot of what is recorded.
 // It connects, reads the status dump each device sends on connect, and disconnects. It never sends a command.
 // Usage: node capture.js [router-ip] [switcher-ip]
-// The addresses can be left out when venue.json already holds them. Writes venue-snapshot.html, an offline copy of
+// The addresses are only used when venue.json holds no setup yet, as in server.js. Writes venue-snapshot.html, an offline copy of
 // the app with the snapshot inside it, and venue-snapshot.json. Neither is tracked by git.
 const net = require('net');
 const fs = require('fs');
@@ -48,13 +49,17 @@ function parse(text) {
 (async () => {
   let venueCfg = {};
   try { venueCfg = JSON.parse(fs.readFileSync(dataFile('venue.json'), 'utf8')); } catch (e) {}
-  const routerIp = args[0] || (venueCfg.core || {}).router, switcherIp = args[1] || (venueCfg.core || {}).switcher;
-  if (!routerIp || !switcherIp) { console.error('Usage: node capture.js <router-ip> <switcher-ip>'); process.exit(1); }
-  const snap = { taken: new Date().toISOString(), rtr: parse(await read(routerIp)), sw: parse(await read(switcherIp)) };
+  // A saved setup wins over typed addresses, including one that has no router or no switcher
+  const saved = venueCfg.core && typeof venueCfg.core === 'object' ? venueCfg.core : null;
+  const routerIp = (saved ? saved.router : args[0]) || null, switcherIp = (saved ? saved.switcher : args[1]) || null;
+  if (!saved && !args.length) { console.error('Nothing is set up yet. Start the app once and set it up, or run: node capture.js [router-ip] [switcher-ip]'); process.exit(1); }
+  const none = () => ({ model: null, name: null, inL: [], outL: [], route: [], lock: [] });
+  const snap = { taken: new Date().toISOString(), has: { rtr: !!routerIp, sw: !!switcherIp },
+    rtr: routerIp ? parse(await read(routerIp)) : none(), sw: switcherIp ? parse(await read(switcherIp)) : none() };
   // Rooms with their own switcher, and where things are, come from venue.json.
   try {
     const cfg = JSON.parse(fs.readFileSync(dataFile('venue.json'), 'utf8'));
-    snap.places = cfg.places || {}; snap.links = cfg.links || []; snap.roomLinks = cfg.roomLinks || []; snap.rooms = [];
+    snap.places = cfg.places || {}; snap.links = cfg.links || []; snap.roomLinks = cfg.roomLinks || []; snap.cables = cfg.cables || []; snap.rooms = [];
     snap.ties = cfg.ties || null; snap.common = cfg.common || null; snap.names = cfg.niceNames || null;
     for (const r of cfg.rooms || []) {
       const p = parse(await read(r.ip));
@@ -86,19 +91,22 @@ function parse(text) {
   try { snap.panels = JSON.parse(fs.readFileSync(dataFile('panels.json'), 'utf8')); } catch (e) {}
   try { snap.version = String(require('./package.json').version || ''); } catch (e) {}
   // Mix state (what is on each M/E) needs the ATEM's own protocol; atem-read.js reads it once, read-only.
-  try {
+  if (!switcherIp) snap.sw.mix = null;
+  else try {
     const out = require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'atem-read.js'), switcherIp], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
     snap.sw.mix = JSON.parse(out.split(/\r?\n/).filter(l => l.startsWith('{')).pop());
     console.log('Mix state: ' + snap.sw.mix.me.map((m, i) => `ME${i + 1} on ${m.pgm.name}`).join(', '));
   } catch (e) { snap.sw.mix = null; console.log('Mix state not read: ' + e.message.split('\n')[0]); }
   const json = JSON.stringify(snap);
   fs.writeFileSync(dataFile('venue-snapshot.json'), json);
-  console.log(`Router: ${snap.rtr.model}, ${snap.rtr.inL.length} in, ${snap.rtr.outL.length} out`);
-  console.log(`Switcher: ${snap.sw.model}, ${snap.sw.inL.length} in, ${snap.sw.outL.length} out`);
+  console.log(routerIp ? `Router: ${snap.rtr.model}, ${snap.rtr.inL.length} in, ${snap.rtr.outL.length} out` : 'Router: none in the app');
+  console.log(switcherIp ? `Switcher: ${snap.sw.model}, ${snap.sw.inL.length} in, ${snap.sw.outL.length} out` : 'Switcher: none in the app');
   const html = fs.readFileSync(path.join(__dirname, 'venue-router.html'), 'utf8');
   const re = /(<script id="snap" type="application\/json">)[\s\S]*?(<\/script>)/;
   if (!re.test(html)) { console.error('No snapshot block found in venue-router.html'); process.exit(1); }
   const outFile = dataFile('venue-snapshot.html');
-  fs.writeFileSync(outFile, html.replace(re, (_, a, b) => a + json.replace(/</g, '\\u003c') + b));
+  // The offline copy carries the device kinds inside it, as the served page does
+  const kinds = fs.readFileSync(path.join(__dirname, 'device-kinds.js'), 'utf8');
+  fs.writeFileSync(outFile, html.replace('<script id="kinds"></script>', () => '<script>' + kinds + '</script>').replace(re, (_, a, b) => a + json.replace(/</g, '\\u003c') + b));
   console.log('Wrote ' + outFile);
 })().catch(e => { console.error(e.message); process.exit(1); });

@@ -81,10 +81,10 @@ try {
 $venueFile = Join-Path $root 'venue.json'
 $hasCore = $false
 if (Test-Path $venueFile) {
-  try { $v = Get-Content $venueFile -Raw | ConvertFrom-Json; $hasCore = [bool]($v.core -and $v.core.router -and $v.core.switcher) } catch {}
+  try { $v = Get-Content $venueFile -Raw | ConvertFrom-Json; $hasCore = [bool]($v.PSObject.Properties.Name -contains 'core' -and $null -ne $v.core) } catch {}
 }
 if (-not $hasCore) {
-  Write-Warning "venue.json does not name a main router and main switcher yet. Run 'node server.js <router-ip> <switcher-ip>' once in $root so the addresses are saved, stop it with Ctrl+C, then run this script again."
+  Write-Host "Note: Venue Router has not been set up yet. When it is running, open it on this computer. It asks for your main router and main switcher, and either can be left out if you do not have one."
 }
 
 $hostName = if ($LocalOnly) { '127.0.0.1' } else { '0.0.0.0' }

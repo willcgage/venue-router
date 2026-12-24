@@ -1,3 +1,4 @@
+const fsx = require('fs'), pathx = require('path');
 // The server, run for real against pretend devices: what it reads, what it saves, and above all what it will and
 // will not write to a router.
 const test = require('node:test');
@@ -17,10 +18,11 @@ test('the feed carries what the devices report', async t => {
   assert.deepEqual(f.rtr.outL, fixture.router().outL);
   assert.deepEqual(f.rtr.route, fixture.router().route);
   assert.deepEqual(f.sw.inL, fixture.switcher().inL);
-  assert.deepEqual(f.ties, fixture.ties);
+  // The two counts saved before are written out as the list of cables they stood for
+  assert.deepEqual(f.ties, { toSwitcher: [[0, 1], [1, 2], [2, 3], [3, 4]], toRouter: [[0, 0], [1, 1]] });
   assert.equal(f.conn.rtr, true);
   assert.match(f.version, /^\d+\.\d+\.\d+$/);
-  assert.deepEqual(f.ports.plates, { in: 'RTR-IN-{n}', out: 'RTR-OUT-{n}' });
+  assert.deepEqual(f.ports.plates, fixture.ports().plates);
   assert.deepEqual(app.rtr.state.writes, [], 'reading must not send anything to the router');
 });
 
@@ -52,7 +54,7 @@ test('the port register is saved, cleaned, and kept from people without the PIN'
   // Which ports have wall plates is saved beside the plate patterns, and only as port numbers
   r = await app.post('/ports', { plates: { inOn: '3-5, 9' } });
   assert.equal(r.status, 204);
-  assert.deepEqual(app.file('ports.json').plates, { in: 'RTR-IN-{n}', out: 'RTR-OUT-{n}', inOn: '3-5, 9' }, 'the patterns are kept when only the ports are sent');
+  assert.deepEqual(app.file('ports.json').plates, { in: 'RTR-IN-{n}', out: 'RTR-OUT-{n}', inOn: '3-5, 9', outOn: '8, 11-16' }, 'the patterns are kept when only the ports are sent');
   await app.post('/ports', { plates: { outOn: 'none', inOn: '<b>not ports</b>' } });
   assert.deepEqual(app.file('ports.json').plates, { in: 'RTR-IN-{n}', out: 'RTR-OUT-{n}', outOn: 'none' }, 'anything that is not port numbers is dropped');
 
@@ -453,9 +455,9 @@ test('the app signs in to Magewell units, only reads, and keeps the sign-in to i
   }
 
   // Which router output feeds an encoder is saved with the unit
-  r = await app.post('/devices', { action: 'ndi-feed', id: 'ndi-1', feed: 3 });
+  r = await app.post('/devices', { action: 'ndi-feed', id: 'ndi-1', feed: 5 });
   assert.equal(r.status < 300, true, r.text);
-  assert.equal(app.file('venue.json').ndis[0].feed, 3);
+  assert.equal(app.file('venue.json').ndis[0].feed, 5);
   r = await app.post('/devices', { action: 'ndi-feed', id: 'ndi-1', feed: 'lots' });
   assert.equal(r.status >= 400, true);
 
@@ -814,7 +816,7 @@ test('a Samsung display reports its name and whether it is on, and nothing but a
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const at = '127.0.0.1:' + server.address().port;
-  const app = await startApp({ disps: [{ id: 'disp-1', place: 'Lobby', name: '', ip: at, from: null, feed: null }], env: { VENUE_DISP_ASK_MS: '150' } });
+  const app = await startApp({ spaces: [{ id: 'lobby', name: 'Lobby', order: [], confirm: false, hidden: false, modes: [] }], disps: [{ id: 'disp-1', place: 'Lobby', name: '', ip: at, from: null, feed: null }], env: { VENUE_DISP_ASK_MS: '150' } });
   t.after(async () => { await app.stop(); server.close(); });
   const until = async (what, ok) => { for (let i = 0; i < 50; i++) { const f = await app.feed(); if (ok(f.disps[0])) return f; await new Promise(r => setTimeout(r, 100)); } assert.fail(what); };
   const f = await until('the display never reported', d => d.up && d.power === 'standby');
@@ -878,7 +880,7 @@ test('a display that is on is asked its input, software and serial number, and o
 });
 
 test('a screen that is not on the network can be recorded, tied to what feeds it, and is never asked anything', async t => {
-  const app = await startApp();
+  const app = await startApp({ spaces: [{ id: 'lobby', name: 'Lobby', order: [], confirm: false, hidden: false, modes: [] }] });
   t.after(() => app.stop());
   const post = b => app.post('/devices', b);
   assert.equal((await post({ action: 'screen-add', kind: 'led', name: '', place: 'Stage' })).status >= 400, true, 'it needs a name');
@@ -890,11 +892,11 @@ test('a screen that is not on the network can be recorded, tied to what feeds it
   let f;
   for (let i = 0; i < 30 && !f; i++) { f = (await app.feed()).disps[0]; if (!f) await new Promise(r => setTimeout(r, 100)); }
   assert.deepEqual([f.kind, f.up, f.power], ['led', null, null]);
-  assert.equal((await post({ action: 'disp-src', id: 'disp-1', src: 'out:3' })).status < 300, true);
+  assert.equal((await post({ action: 'disp-src', id: 'disp-1', src: 'out:9' })).status < 300, true);
   assert.equal((await post({ action: 'disp-kind', id: 'disp-1', kind: 'projector' })).status < 300, true);
   assert.equal((await post({ action: 'disp-name', id: 'disp-1', name: '' })).status >= 400, true, 'its name is all it has, so it cannot be emptied');
   d = app.file('venue.json').disps[0];
-  assert.deepEqual([d.kind, d.feed, d.name], ['projector', 3, 'Stage wall']);
+  assert.deepEqual([d.kind, d.feed, d.name], ['projector', 9, 'Stage wall']);
   // A second one can be added: having no address is not taken for the same device
   assert.equal((await post({ action: 'screen-add', kind: 'tv', name: 'Green room TV', place: 'Green room' })).status < 300, true);
   assert.equal(app.file('venue.json').disps.length, 2);
@@ -918,7 +920,17 @@ test('a screen is changed on the router only where an Engineer has turned that o
   assert.deepEqual(app.file('spaces.json')[0].sources, [9, 10]);
   assert.match((await go({ out: 12, src: 9 })).text, /not in this space/);
   assert.match((await go({ out: 6, src: 11 })).text, /not one an Engineer has allowed/);
-  assert.match((await go({ out: 2, src: 9 })).text, /feeds the switcher/);
+  // Listing an output by hand no longer puts it in a Space: only a screen recorded there does
+  assert.match((await go({ out: 2, src: 9 })).text, /not in this space/);
+  assert.equal((await app.post('/devices', { action: 'screen-add', kind: 'tv', name: 'Tie screen', place: 'Lobby stage' })).status < 300, true);
+  const tie = app.file('venue.json').disps.find(d => d.name === 'Tie screen');
+  // An output that feeds the switcher cannot also be given a screen: it is one cable
+  const clash = await app.post('/devices', { action: 'disp-src', id: tie.id, src: 'out:2' });
+  assert.equal(clash.status, 409);
+  assert.match(clash.text, /Router out 3 is already recorded as going to the switcher/);
+  // A screen carried over from the older setup is shown but not changed until an Engineer has named it
+  assert.match((await go({ out: 6, src: 9 })).text, /has not been named yet/);
+  for (const d of app.file('venue.json').disps.filter(x => !x.name)) assert.equal((await app.post('/devices', { action: 'disp-name', id: d.id, name: 'Lobby screen ' + d.feed })).status < 300, true);
   assert.equal((await go({ out: '6', src: 9 })).status, 403);
   app.rtr.send('VIDEO OUTPUT LOCKS:\n7 L\n\n');
   await sleep(150);
@@ -1002,6 +1014,7 @@ test('a device that used a PIN and is left alone locks again, unless an Engineer
   const space = { id: 'lobby', name: 'Lobby', dests: [6, 7, 8], confirm: false, hidden: false, modes: [], live: true, sources: [9, 10] };
   assert.equal((await app.post('/spaces', [space], { cookie: eng })).status, 204);
   assert.equal((await app.post('/teams', { action: 'add', name: 'Kids team', pin, spaces: ['lobby'] }, { cookie: eng })).status, 204);
+  for (const d of app.file('venue.json').disps) assert.equal((await app.post('/devices', { action: 'disp-name', id: d.id, name: 'Lobby screen ' + d.feed }, { cookie: eng })).status < 300, true);
 
   // Engineer: use keeps the sign-in alive, the open feed does not, and an idle one is refused and gets the public feed
   for (let i = 0; i < 4; i++) { await sleep(200); assert.equal((await app.post('/auth/touch', {}, { cookie: eng })).status, 204); }
@@ -1048,4 +1061,334 @@ test('a device that used a PIN and is left alone locks again, unless an Engineer
   // The idle times are the Engineer's to set, from a short list
   assert.equal((await app.post('/prefs', { idleEng: 60, idleTeam: 7 }, { cookie: eng })).status, 204);
   assert.deepEqual([app.file('prefs.json').idleEng, app.file('prefs.json').idleTeam], [60, 30]);
+});
+
+
+test('a setup saved before a Space was a room is moved once, and the files as they were are kept', async t => {
+  // Two old Spaces. Out 7 has a monitor recorded in another room, out 5 feeds a recorder, out 3 feeds the switcher, and
+  // nothing is recorded on outs 8 and 9. "Hall" and "Rack" are rooms that were not Spaces.
+  const old = [
+    { id: 'lobby', name: 'Lobby', dests: [8, 6, 4, 2, 7], confirm: true, hidden: false, modes: [{ name: 'Sunday', set: [['rtr', 8, 9]] }] },
+    { id: 'gear', name: 'Recording', dests: [4], confirm: false, hidden: false, modes: [] }];
+  const app = await startApp({ spaces: old, prefs: { roomNames: ['Lobby', 'Hall', 'Rack'] },
+    mons: [{ id: 'mon-1', place: 'Hall booth', ip: '127.0.0.1:1', feeds: [6] }], decks: [{ id: 'rec-1', place: 'Rack', ip: '127.0.0.1:1', feed: 4, returns: [] }] });
+  t.after(() => app.stop());
+  const saved = app.file('spaces.json'), by = id => saved.find(x => x.id === id);
+  assert.deepEqual(saved.map(x => [x.name, x.hidden]), [['Lobby', false], ['Recording', false], ['Hall', true], ['Rack', true]], 'every room is a Space, and a new one starts hidden');
+  assert.equal(saved.some(x => 'dests' in x), false);
+  assert.deepEqual(by('lobby').order, [8, 6, 4, 2, 7], 'the order the screens were in is kept');
+  assert.deepEqual(by('lobby').modes, old[0].modes, 'quick settings are untouched');
+  // Only an output with nothing recorded on it became a screen, recorded in the Space it was in
+  assert.deepEqual(app.file('venue.json').disps.map(d => [d.kind, d.place, d.feed, d.ip, d.name]), [['other', 'Lobby', 8, '', ''], ['other', 'Lobby', 7, '', '']]);
+  assert.deepEqual(app.file('prefs.json').roomNames, []);
+  // What each Space shows comes from where things are: the monitor's output is in Hall, the recorder's in Rack
+  let f;
+  for (let i = 0; i < 30 && !(f && f.spaces); i++) { f = await app.feed(); if (!(f && f.spaces)) await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual(f.spaces.map(x => [x.name, x.dests]), [['Lobby', [8, 7]], ['Recording', []], ['Hall', [6]], ['Rack', [4]]]);
+  // The files as they were are beside the new ones, and a second start changes nothing
+  assert.deepEqual(app.file('spaces.before-rooms.json'), old);
+  assert.equal(app.file('venue.before-rooms.json').disps.length, 0);
+  assert.match(app.log(), /Spaces are now rooms\. 2 router output\(s\)/);
+});
+
+test('renaming a Space renames the room for everything recorded in it', async t => {
+  const reg = fixture.ports();
+  reg.rtr.out = { 9: { room: 'Lobby north wall', connected: '' }, 10: { room: 'Lobbying office', connected: '' } };
+  const app = await startApp({ ports: reg, mons: [{ id: 'mon-1', place: 'Lobby desk', ip: '127.0.0.1:1', feeds: [10] }] });
+  t.after(() => app.stop());
+  const spaces = app.file('spaces.json');
+  spaces[0].name = 'Foyer';
+  assert.equal((await app.post('/spaces', spaces)).status, 204);
+  const v = app.file('venue.json'), p = app.file('ports.json');
+  assert.equal(v.mons[0].place, 'Foyer desk');
+  assert.deepEqual(v.disps.map(d => d.place), ['Foyer', 'Foyer', 'Foyer']);
+  assert.equal(p.rtr.out[9].room, 'Foyer north wall');
+  assert.equal(p.rtr.out[10].room, 'Lobbying office', 'a place that only begins with the same letters is in another room');
+  let f;
+  for (let i = 0; i < 30 && !(f && f.spaces && f.spaces[0].name === 'Foyer'); i++) { f = await app.feed(); await new Promise(r => setTimeout(r, 100)); }
+  assert.deepEqual(f.spaces[0].dests, [6, 7, 8, 10], 'the Space still holds its screens, and the monitor recorded there');
+});
+
+
+test('the cables between the router and the switcher are a list an Engineer records, one cable at a time', async t => {
+  const app = await startApp({ spaces: [], decks: [{ id: 'rec-1', place: 'Rack', ip: '127.0.0.1:1', feed: 5, returns: [] }] });
+  t.after(() => app.stop());
+  const post = b => app.post('/devices', b), ties = () => app.file('venue.json').ties;
+  // The counts saved before are written out once, and the file as it was is kept
+  assert.deepEqual(ties(), { toSwitcher: [[0, 1], [1, 2], [2, 3], [3, 4]], toRouter: [[0, 0], [1, 1]] });
+  assert.deepEqual(app.file('venue.before-rooms.json').ties, fixture.ties);
+  // One cable: router out 12 to switcher input 7. Nothing says ties have to be the first ports, or in order.
+  assert.equal((await post({ action: 'tie-add', dir: 'to', a: 11, b: 7 })).status, 204);
+  assert.deepEqual(ties().toSwitcher.slice(-1), [[11, 7]]);
+  // A port has one cable in it: giving switcher input 7 another feed moves it, and the old line goes
+  assert.equal((await post({ action: 'tie-add', dir: 'to', a: 12, b: 7 })).status, 204);
+  assert.deepEqual(ties().toSwitcher.filter(p => p[1] === 7), [[12, 7]]);
+  assert.equal((await post({ action: 'tie-rm', dir: 'to', port: 12 })).status, 204);
+  assert.equal(ties().toSwitcher.length, 4);
+  // The way back: switcher out 5 arrives on router in 14
+  assert.equal((await post({ action: 'tie-add', dir: 'back', a: 4, b: 13 })).status, 204);
+  assert.deepEqual(ties().toRouter, [[0, 0], [1, 1], [4, 13]]);
+  assert.equal((await post({ action: 'tie-rm', dir: 'back', port: 13 })).status, 204);
+  assert.equal((await post({ action: 'tie-add', dir: 'to', a: 3 })).status, 422, 'both ends are needed');
+  // An output that already goes to a recorder is not also a tie, unless the Engineer says the cable moved
+  let r = await post({ action: 'tie-add', dir: 'to', a: 5, b: 9 });
+  assert.equal(r.status, 409);
+  assert.match(r.text, /Router out 6 is already recorded as going to the recorder/);
+  r = await post({ action: 'tie-fill', dir: 'to', n: 6 });
+  assert.equal(r.status, 409, 'the quick fill does not write over a device either');
+  assert.equal(ties().toSwitcher.length, 4);
+  // The quick fill, chosen by the Engineer: the first so many in port order
+  assert.equal((await post({ action: 'tie-fill', dir: 'to', n: 2 })).status, 204);
+  assert.deepEqual(ties(), { toSwitcher: [[0, 1], [1, 2]], toRouter: [[0, 0], [1, 1]] });
+  assert.equal((await post({ action: 'tie-fill', dir: 'back', n: 0 })).status, 204);
+  assert.deepEqual(ties().toRouter, []);
+  assert.equal((await post({ action: 'tie-add', dir: 'to', a: 5, b: 9, move: true })).status, 204);
+  assert.equal(app.file('venue.json').decks[0].feed, null, 'the recorder no longer has that output');
+});
+
+test('a router output is one cable, so it is recorded as going to one place', async t => {
+  // Saved before this was checked: a monitor in the Booth and a screen in the Lobby, both on router out 10
+  const app = await startApp({ spaces: [{ id: 'lobby', name: 'Lobby', order: [], confirm: false, hidden: false, modes: [] }, { id: 'booth', name: 'Booth', order: [], confirm: false, hidden: false, modes: [] }],
+    mons: [{ id: 'mon-1', place: 'Booth', ip: '127.0.0.1:1', feeds: [9] }],
+    disps: [{ id: 'disp-1', kind: 'tv', place: 'Lobby', name: 'Lobby TV', ip: '', from: null, feed: 9 }, { id: 'disp-2', kind: 'tv', place: 'Lobby', name: 'Desk TV', ip: '', from: null, feed: 10 }, { id: 'disp-3', kind: 'other', place: 'Lobby', name: '', ip: '', from: null, feed: 11 }] });
+  t.after(() => app.stop());
+  const post = b => app.post('/devices', b), dests = async () => { let f; for (let i = 0; i < 30 && !(f && f.spaces); i++) { f = await app.feed(); if (!(f && f.spaces)) await new Promise(r => setTimeout(r, 100)); } return f.spaces.map(x => x.dests); };
+  // Until an Engineer settles it, the output is in neither Space
+  assert.deepEqual(await dests(), [[10, 11], []]);
+  // Recording a second device on an output is refused, and says what is there
+  let r = await post({ action: 'mon-link', id: 'mon-1', op: 'add', port: 10 });
+  assert.equal(r.status, 409);
+  assert.match(r.text, /Router out 11 is already recorded as going to the screen Desk TV\. An output is one cable/);
+  assert.deepEqual(app.file('venue.json').mons[0].feeds, [9]);
+  // "Move the cable here" takes it off the other device
+  assert.equal((await post({ action: 'mon-link', id: 'mon-1', op: 'add', port: 10, move: true })).status, 204);
+  assert.equal(app.file('venue.json').disps.find(d => d.id === 'disp-2').feed, null);
+  // Settling the double: the screen is moved to another output, and each Space gets its own back
+  assert.equal((await post({ action: 'disp-src', id: 'disp-1', src: 'out:12' })).status, 204);
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(await dests(), [[11, 12], [9, 10]]);
+  // A screen carried over with no name only says the output was once listed: what is really there replaces it, unasked
+  assert.equal((await post({ action: 'disp-src', id: 'disp-2', src: 'out:11' })).status, 204);
+  assert.deepEqual(app.file('venue.json').disps.map(d => [d.id, d.feed]), [['disp-1', 12], ['disp-2', 11]]);
+});
+
+
+// Starting over. The server is told to stop after a reset instead of starting itself again, so the files it leaves can be read.
+const resetApp = async (t, extra = {}) => {
+  const app = await startApp({ ...extra, env: { VENUE_RESTART: 'exit', ...(extra.env || {}) },
+    decks: [{ id: 'rec-1', place: 'Rack', ip: '127.0.0.1:1', feed: 5, returns: [] }], mons: [{ id: 'mon-1', place: 'Lobby desk', ip: '127.0.0.1:1', feeds: [9] }] });
+  t.after(() => app.stop());
+  const digits = () => String(1000 + Math.floor(Math.random() * 9000));
+  const engPin = digits(); let pin = digits(); while (pin === engPin) pin = digits();
+  const eng = (await app.post('/auth/pin', { pin: engPin })).cookie;
+  assert.equal((await app.post('/teams', { action: 'add', name: 'Kids team', pin, spaces: ['lobby'] }, { cookie: eng })).status, 204);
+  assert.equal((await app.post('/panels', [{ id: 'p1', name: 'Patch A', place: 'Rack', row: 4, block: 4, jacks: [{ label: 'A1', to: '', patch: null }] }], { cookie: eng })).status < 300, true);
+  const has = name => fsx.existsSync(pathx.join(app.dir, name));
+  const gone = async () => { for (let i = 0; i < 50 && !app.exited(); i++) await new Promise(r => setTimeout(r, 100)); assert.equal(app.exited(), true, 'the server stopped so that it can start again clean'); };
+  const backup = () => fsx.readdirSync(app.dir).filter(n => /^backup-\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d-before-reset$/.test(n));
+  return { app, eng, has, gone, backup };
+};
+
+test('starting over is for an Engineer, needs the word typed, and clears nothing when refused', async t => {
+  const { app, eng, has, backup } = await resetApp(t);
+  const before = JSON.stringify([app.file('venue.json'), app.file('spaces.json'), app.file('teams.json')]);
+  assert.equal((await app.post('/reset', { level: 'factory', confirm: 'RESET' })).status, 401, 'not without the Engineer PIN');
+  let r = await app.post('/reset', { level: 'factory', confirm: 'reset' }, { cookie: eng });
+  assert.equal(r.status, 422);
+  assert.match(r.text, /Type RESET/);
+  assert.equal((await app.post('/reset', { level: 'factory' }, { cookie: eng })).status, 422);
+  assert.equal((await app.post('/reset', { level: 'everything', confirm: 'RESET' }, { cookie: eng })).status, 422);
+  assert.equal(JSON.stringify([app.file('venue.json'), app.file('spaces.json'), app.file('teams.json')]), before);
+  assert.deepEqual(backup(), []);
+  assert.equal(has('auth.json'), true);
+  assert.equal(app.exited(), false);
+});
+
+test('starting over with spaces and teams keeps every device, and copies the files aside first', async t => {
+  const { app, eng, has, gone, backup } = await resetApp(t);
+  const was = { venue: app.file('venue.json'), spaces: app.file('spaces.json'), teams: app.file('teams.json') };
+  const r = await app.post('/reset', { level: 'spaces', confirm: 'RESET' }, { cookie: eng });
+  assert.equal(r.status, 200);
+  await gone();
+  const dirs = backup();
+  assert.equal(dirs.length, 1);
+  assert.equal(JSON.parse(r.text).backup, dirs[0]);
+  // The copy holds the files exactly as they were
+  for (const k of ['venue', 'spaces', 'teams']) assert.deepEqual(app.file(dirs[0] + '/' + k + '.json'), was[k]);
+  assert.equal(fsx.existsSync(pathx.join(app.dir, dirs[0], 'auth.json')), true);
+  assert.deepEqual(app.file('spaces.json'), []);
+  assert.equal(has('teams.json'), false);
+  assert.equal(has('normal-service.json'), false);
+  // Devices, ties, ports, panels and the PIN are untouched
+  assert.deepEqual(app.file('venue.json'), was.venue);
+  assert.equal(app.file('venue.json').decks.length, 1);
+  assert.equal(has('ports.json') && has('panels.json') && has('auth.json'), true);
+  assert.equal(app.rtr.state.writes.length, 0, 'nothing was sent to the router');
+});
+
+test('starting over with everything recorded keeps only the two main addresses, the PIN and the settings', async t => {
+  const { app, eng, has, gone, backup } = await resetApp(t);
+  const core = app.file('venue.json').core;
+  assert.equal((await app.post('/reset', { level: 'records', confirm: 'RESET' }, { cookie: eng })).status, 200);
+  await gone();
+  assert.deepEqual(app.file('venue.json'), { core });
+  assert.deepEqual(app.file('spaces.json'), []);
+  for (const name of ['ports.json', 'panels.json', 'teams.json', 'floor.json', 'label-history.json', 'magewell-auth.json']) assert.equal(has(name), false, name);
+  assert.equal(has('auth.json'), true);
+  assert.equal(app.file(backup()[0] + '/venue.json').decks.length, 1, 'the recorder is still in the copy');
+  assert.equal(fsx.existsSync(pathx.join(app.dir, backup()[0], 'panels.json')), true);
+  assert.equal(app.rtr.state.writes.length, 0);
+});
+
+test('a factory reset leaves a new install, with everything still in the copy', async t => {
+  const { app, eng, has, gone, backup } = await resetApp(t);
+  assert.equal((await app.post('/reset', { level: 'factory', confirm: 'RESET' }, { cookie: eng })).status, 200);
+  await gone();
+  for (const name of ['venue.json', 'auth.json', 'prefs.json', 'ports.json', 'panels.json', 'teams.json']) assert.equal(has(name), false, name);
+  assert.deepEqual(app.file('spaces.json'), []);
+  const kept = fsx.readdirSync(pathx.join(app.dir, backup()[0])).sort();
+  for (const name of ['auth.json', 'panels.json', 'ports.json', 'spaces.json', 'teams.json', 'venue.json']) assert.equal(kept.includes(name), true, name);
+  assert.match(app.log(), /Start over \(factory\)/);
+});
+
+
+// Backups
+const backups = async (app, eng, body) => { const r = await app.post('/backups', body, { cookie: eng }); return { status: r.status, text: r.text, json: r.status === 200 ? JSON.parse(r.text) : null }; };
+
+test('an Engineer makes a backup with a button, sees what it holds, and deletes it', async t => {
+  const { app, eng } = await resetApp(t);
+  assert.equal((await app.post('/backups', { action: 'list' })).status, 401, 'not without the Engineer PIN');
+  assert.deepEqual((await backups(app, eng, { action: 'list' })).json.backups, []);
+  const made = (await backups(app, eng, { action: 'make' })).json;
+  assert.match(made.made, /^backup-\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d-manual$/);
+  assert.equal(made.backups.length, 1);
+  const b = made.backups[0];
+  assert.deepEqual([b.why, b.devices, b.spaces, b.teams, b.main, b.pin], ['manual', 2, app.file('spaces.json').length, 1, true, true]);
+  assert.deepEqual(app.file(b.name + '/venue.json'), app.file('venue.json'));
+  // Two in the same second do not land in one folder
+  const again = (await backups(app, eng, { action: 'make' })).json;
+  assert.equal(again.backups.length, 2);
+  assert.notEqual(again.made, made.made);
+  // Only a real backup can be deleted: no other folder, and nothing outside the data folder
+  for (const name of ['..', '../' + pathx.basename(app.dir), 'logs', 'backup-x', made.made + '/..', 7]) assert.equal((await backups(app, eng, { action: 'delete', name })).status, 422, String(name));
+  assert.equal(fsx.existsSync(pathx.join(app.dir, 'venue.json')), true);
+  assert.equal((await backups(app, eng, { action: 'delete', name: made.made })).json.backups.length, 1);
+  assert.equal(fsx.existsSync(pathx.join(app.dir, made.made)), false);
+  assert.equal(app.rtr.state.writes.length, 0, 'nothing was sent to the router');
+});
+
+test('putting a backup back undoes a reset, backs up first, and keeps the PIN in use now', async t => {
+  const { app, eng, has, gone } = await resetApp(t);
+  const was = { venue: app.file('venue.json'), spaces: app.file('spaces.json'), teams: app.file('teams.json'), panels: app.file('panels.json') };
+  const made = (await backups(app, eng, { action: 'make' })).json.made;
+  // The setup changes after the backup: a team goes, and the Engineer PIN is changed
+  assert.equal((await app.post('/teams', { action: 'remove', id: was.teams[0].id }, { cookie: eng })).status, 204);
+  const pinNow = fsx.readFileSync(pathx.join(app.dir, 'auth.json'), 'utf8');
+  let r = await backups(app, eng, { action: 'restore', name: made, confirm: 'restore' });
+  assert.equal(r.status, 422);
+  assert.match(r.text, /Type RESTORE/);
+  assert.equal((await backups(app, eng, { action: 'restore', name: 'backup-nope', confirm: 'RESTORE' })).status, 422);
+  assert.equal(app.exited(), false);
+  r = await backups(app, eng, { action: 'restore', name: made, confirm: 'RESTORE' });
+  assert.equal(r.status, 200);
+  await gone();
+  assert.match(r.json.before, /-before-restore$/);
+  assert.deepEqual(app.file(r.json.before + '/teams.json'), [], 'the setup as it was just before is kept');
+  for (const k of ['venue', 'spaces', 'teams', 'panels']) assert.deepEqual(app.file(k + '.json'), was[k], k);
+  assert.equal(fsx.readFileSync(pathx.join(app.dir, 'auth.json'), 'utf8'), pinNow);
+  assert.equal(has(made), true, 'the backup itself is still there');
+  assert.equal(app.rtr.state.writes.length, 0);
+});
+
+test('after a factory reset, putting the backup back brings the PIN back too', async t => {
+  const { app, eng, has, gone, backup } = await resetApp(t);
+  const pinWas = fsx.readFileSync(pathx.join(app.dir, 'auth.json'), 'utf8'), venueWas = app.file('venue.json');
+  assert.equal((await app.post('/reset', { level: 'factory', confirm: 'RESET' }, { cookie: eng })).status, 200);
+  await gone();
+  assert.equal(has('auth.json'), false);
+  // The app would now open at first-time setup. A second copy of it, started on the same files, is told to put the backup back.
+  const dir2 = backup()[0];
+  fsx.writeFileSync(pathx.join(app.dir, 'venue.json'), JSON.stringify({ core: venueWas.core }));
+  const { spawn } = require('child_process');
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const child = spawn(process.execPath, [pathx.join(__dirname, '..', 'server.js'), '--data=' + app.dir], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', VENUE_RESTART: 'exit', VENUE_ATEM_MODULE: pathx.join(__dirname, 'stand-in-atem.js'), VENUE_UPDATE_URL: 'http://127.0.0.1:9/none' }, stdio: 'ignore' });
+  let done = false; child.once('exit', () => { done = true; });
+  t.after(() => { if (!done) child.kill(); });
+  let res = null;
+  for (let i = 0; i < 60 && !res; i++) {
+    await new Promise(r => setTimeout(r, 150));
+    try { res = await fetch('http://127.0.0.1:' + port + '/backups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'restore', name: dir2, confirm: 'RESTORE' }) }); } catch (e) {}
+  }
+  assert.equal(res && res.status, 200);
+  for (let i = 0; i < 50 && !done; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal(done, true);
+  assert.equal(fsx.readFileSync(pathx.join(app.dir, 'auth.json'), 'utf8'), pinWas);
+  assert.deepEqual(app.file('venue.json'), venueWas);
+});
+
+test('a scheduled backup is made once when due, skipped when nothing changed, and only the newest are kept', async t => {
+  const { app, eng, backup } = await resetApp(t, { env: { VENUE_BACKUP_TICK_MS: '150' } });
+  const scheduled = () => fsx.readdirSync(app.dir).filter(n => /-scheduled$/.test(n)).sort();
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  await wait(500);
+  assert.deepEqual(scheduled(), [], 'no schedule, no backups');
+  // Older scheduled backups, and one made by hand that is older than all of them
+  for (const d of ['2020-01-01', '2020-01-02', '2020-01-03']) { fsx.mkdirSync(pathx.join(app.dir, 'backup-' + d + '-03-00-00-scheduled')); fsx.writeFileSync(pathx.join(app.dir, 'backup-' + d + '-03-00-00-scheduled', 'spaces.json'), '[]'); }
+  fsx.mkdirSync(pathx.join(app.dir, 'backup-2019-06-01-09-00-00-manual'));
+  let r = await backups(app, eng, { action: 'plan', every: 'sometimes', at: '25:00', keep: 0 });
+  assert.deepEqual([r.json.plan.every, r.json.plan.at, r.json.plan.keep], ['off', '03:00', 14], 'a schedule that makes no sense is not saved as given');
+  r = await backups(app, eng, { action: 'plan', every: 'daily', at: '00:00', keep: 2 });
+  assert.deepEqual([r.json.plan.every, r.json.plan.keep], ['daily', 2]);
+  assert.deepEqual(scheduled(), ['backup-2020-01-02-03-00-00-scheduled', 'backup-2020-01-03-03-00-00-scheduled'], 'the oldest went as soon as the number was lowered');
+  await wait(900);
+  const now = scheduled();
+  assert.equal(now.length, 2);
+  assert.equal(now[0], 'backup-2020-01-03-03-00-00-scheduled');
+  assert.notEqual(now[1].indexOf(new Date().toISOString().slice(0, 4)), -1, 'today\'s backup was made, and only one');
+  assert.deepEqual(app.file(now[1] + '/venue.json'), app.file('venue.json'));
+  assert.equal(fsx.existsSync(pathx.join(app.dir, 'backup-2019-06-01-09-00-00-manual')), true, 'a backup made by hand is never removed by the schedule');
+  assert.equal(backup().length, 0);
+  assert.match(app.log(), /Scheduled backup made/);
+  assert.equal(fsx.existsSync(pathx.join(app.dir, now[1], 'backup-plan.json')), false, 'the schedule is not part of a backup');
+});
+
+test('a scheduled backup is skipped when nothing has changed since the last backup', async t => {
+  const { app, eng } = await resetApp(t, { env: { VENUE_BACKUP_TICK_MS: '150' } });
+  await backups(app, eng, { action: 'make' });
+  const r = await backups(app, eng, { action: 'plan', every: 'daily', at: '00:00', keep: 5 });
+  assert.equal(r.status, 200);
+  await new Promise(res => setTimeout(res, 900));
+  assert.deepEqual(fsx.readdirSync(app.dir).filter(n => /-scheduled$/.test(n)), []);
+  assert.match(app.log(), /Scheduled backup skipped/);
+  assert.notEqual((await backups(app, eng, { action: 'list' })).json.plan.last, '');
+});
+
+
+test('removing the main router makes a backup that is listed, and putting it back brings the router back', async t => {
+  const { app, eng, gone } = await resetApp(t);
+  const was = { venue: app.file('venue.json'), ports: app.file('ports.json') };
+  assert.equal((await app.post('/devices', { action: 'remove', id: 'rtr', confirm: true }, { cookie: eng })).status, 204);
+  assert.equal(app.file('venue.json').core.router || null, null);
+  const list = (await backups(app, eng, { action: 'list' })).json.backups;
+  assert.deepEqual(list.map(b => b.why), ['before-removing-main-router']);
+  assert.deepEqual([list[0].main, list[0].devices], [true, 2]);
+  // With no router the app still starts over and backs up
+  assert.equal((await backups(app, eng, { action: 'make' })).json.backups.length, 2);
+  const r = await backups(app, eng, { action: 'restore', name: list[0].name, confirm: 'RESTORE' });
+  assert.equal(r.status, 200);
+  await gone();
+  assert.deepEqual(app.file('venue.json'), was.venue);
+  assert.deepEqual(app.file('ports.json'), was.ports);
+  assert.equal(app.rtr.state.writes.length, 0, 'nothing was sent to the router');
+});
+
+test('with no main router or switcher, everything recorded can still be cleared, and the app stays set up', async t => {
+  const { app, eng, gone } = await resetApp(t);
+  for (const id of ['rtr', 'sw']) assert.equal((await app.post('/devices', { action: 'remove', id, confirm: true }, { cookie: eng })).status, 204);
+  assert.equal((await app.post('/reset', { level: 'records', confirm: 'RESET' }, { cookie: eng })).status, 200);
+  await gone();
+  const v = app.file('venue.json');
+  assert.deepEqual(Object.keys(v), ['core'], 'still set up, with neither, so it does not fall back to first-time setup');
+  assert.equal(v.core.router || null, null);
+  assert.equal(v.core.switcher || null, null);
 });

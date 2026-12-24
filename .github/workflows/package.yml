@@ -8,7 +8,7 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['server.js', 'data-dir.js', 'package.json', 'package-lock.json', 'deploy/**', '.github/workflows/package.yml']
+    paths: ['server.js', 'data-dir.js', 'device-kinds.js', 'package.json', 'package-lock.json', 'deploy/**', '.github/workflows/package.yml']
   workflow_dispatch:
 
 permissions:

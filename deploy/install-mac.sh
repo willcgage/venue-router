@@ -53,10 +53,10 @@ fi
 echo "Installing the libraries the app needs..."
 (cd "$ROOT" && npm install --omit=dev --no-audit --no-fund)
 
-if ! "$NODE" -e 'const v=require(process.argv[1]);process.exit(v.core&&v.core.router&&v.core.switcher?0:1)' "$ROOT/venue.json" 2>/dev/null; then
-  echo "Warning: venue.json does not name a main router and main switcher yet."
-  echo "Run 'node server.js <router-ip> <switcher-ip>' once in $ROOT so the addresses are saved,"
-  echo "stop it with Ctrl+C, then run this script again."
+if ! "$NODE" -e 'const v=require(process.argv[1]);process.exit(v.core&&typeof v.core==="object"?0:1)' "$ROOT/venue.json" 2>/dev/null; then
+  echo "Note: Venue Router has not been set up yet."
+  echo "When it is running, open it on this computer. It asks for your main router and main switcher,"
+  echo "and either can be left out if you do not have one."
 fi
 
 printf '{"host":"%s","port":%s}\n' "$BIND" "$PORT" > "$ROOT/config.json"
