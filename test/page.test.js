@@ -1543,3 +1543,15 @@ test('Backups lists what each one holds, and asks before deleting or putting one
   p.bkSet(list, null, '', list[1].name);
   assert.match(p.bkHtml(), /Delete it\? <button[^>]*data-act="bk-del-yes" data-name="backup-2031-03-01-10-00-00-before-reset"/);
 });
+
+
+test('the Engineer overview offers to change any router output, and says when it is pretend', () => {
+  const p = loadPage(fixture.snapshot());
+  assert.equal(p.engLive(), false, 'a snapshot is never the live system');
+  const h = p.anyRouteHtml();
+  assert.match(h, /Change any router output/);
+  assert.match(h, /Pretend\. Nothing reaches the router\./);
+  assert.equal((h.match(/<option /g) || []).length, fixture.router().outL.length + fixture.router().inL.length);
+  assert.match(h, /Showing now: \d+ · /);
+  assert.doesNotMatch(h, /undefined|NaN/);
+});

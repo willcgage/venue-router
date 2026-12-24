@@ -1473,8 +1473,58 @@ function equipmentOn(out) {
   return null;
 }
 const refuse = (status, text) => Object.assign(new Error(text), { status });
-// The one way a route is changed. Everything is checked here, on the server, whatever the page offered.
+// Sending route changes to the router, for an Engineer or for a quick setting. An output locked on the router is left
+// alone and reported. An output that feeds other equipment is only changed when the person has said they are sure,
+// because it changes what that equipment receives. Each change is written to the log.
+async function sendRoutes(pairs, sure, who) {
+  if (!core.router) throw refuse(503, 'There is no main router, so nothing was changed.');
+  if (!rtr.up) throw refuse(503, 'The router is not answering, so nothing was changed.');
+  for (const p of pairs) if (!Number.isInteger(p[0]) || !Number.isInteger(p[1]) || p[0] < 0 || p[1] < 0 || p[0] >= rtr.outL.length || p[1] >= rtr.inL.length) throw refuse(422, 'The router has no such port.');
+  const todo = pairs.filter(p => rtr.route[p[0]] !== p[1]);
+  const skipped = todo.filter(p => rtr.lock[p[0]]).map(p => p[0]), go = todo.filter(p => !rtr.lock[p[0]]);
+  const feeds = go.map(p => [p[0], equipmentOn(p[0])]).filter(x => x[1]);
+  if (feeds.length && !sure) throw refuse(409, feeds.map(x => 'Router output ' + (x[0] + 1) + ' feeds ' + x[1]).join('. ') + '. Changing it changes what that equipment receives.');
+  for (const [out, src] of go) {
+    const was = rtr.route[out];
+    await rtr.setRoute(out, src).catch(e => { throw refuse(502, e.message); });
+    log('Live change: router output ' + (out + 1) + ' went from input ' + (was + 1) + ' to input ' + (src + 1) + who + '.');
+  }
+  return { changed: go.length, skipped };
+}
+// An Engineer may change any router output on the live system. It is the Engineer's sign-in that allows it, not a space.
+async function engineerRoute(body, req) {
+  if (!isEngineer(req)) throw refuse(401, 'Engineer view is locked.');
+  const r = await sendRoutes([[body.out, body.src]], body.sure === true, ', by an Engineer');
+  if (r.skipped.length) throw refuse(423, 'That output is locked on the router, so it was left alone.');
+}
+// What a team may change in a space set for live changes: its own screens, to its own sources, and nothing that feeds
+// other equipment or has not been named yet
+function teamMay(s, out, src) {
+  return spaceDests(s).includes(out) && s.sources.includes(src) && !equipmentOn(out)
+    && (mons.some(m => (m.feeds || []).includes(out)) || !disps.filter(d => d.feed === out).every(bareScreen));
+}
+// Applying a quick setting to the real router. Only its router part is sent: the switcher is never changed. An
+// Engineer may apply any of them. A team may apply one for its own space where every change in it is one the team
+// could make by hand.
+async function applyPreset(body, req) {
+  const s = (spaces || []).find(x => x.id === body.space), m = s && Array.isArray(s.modes) ? s.modes[body.mode] : null;
+  if (!s || !m || !Number.isInteger(body.mode)) throw refuse(404, 'That quick setting is not saved any more.');
+  const pairs = (Array.isArray(m.set) ? m.set : []).filter(e => Array.isArray(e) && e[0] === 'rtr').map(e => [e[1], e[2]]);
+  const naming = ', applying "' + m.name + '" in "' + s.name + '"';
+  if (isEngineer(req)) return sendRoutes(pairs, body.sure === true, ', by an Engineer' + naming);
+  if (!s.live) throw refuse(403, 'Live changes are not turned on for that space.');
+  let who = '';
+  if (teams.some(t => t.spaces.includes(s.id))) {
+    const td = teamDevice(body.team, body.token, true);
+    if (!td || !td.t.spaces.includes(s.id)) throw refuse(403, 'Enter a team PIN that includes this space first.');
+    who = ', by the team "' + td.t.name + '"';
+  }
+  if (core.router && rtr.up && pairs.some(p => rtr.route[p[0]] !== p[1] && !teamMay(s, p[0], p[1]))) throw refuse(403, 'That quick setting changes something that cannot be changed from here. An Engineer can apply it.');
+  return sendRoutes(pairs, false, who + naming);
+}
+// The one way a volunteer changes a route. Everything is checked here, on the server, whatever the page offered.
 async function liveRoute(body, req) {
+  if (body.space == null) return engineerRoute(body, req);
   const s = (spaces || []).find(x => x.id === body.space), out = body.out, src = body.src;
   if (!s || !s.live) throw refuse(403, 'Live changes are not turned on for that space.');
   if (!Number.isInteger(out) || !spaceDests(s).includes(out)) throw refuse(403, 'That screen is not in this space.');
@@ -2236,6 +2286,12 @@ const web = http.createServer((req, res) => {
   if (url === '/route' && req.method === 'POST') {
     readBody(req, 1024).then(buf => liveRoute(JSON.parse(buf.toString('utf8')) || {}, req))
       .then(() => { res.writeHead(204); res.end(); })
+      .catch(e => { res.writeHead(e.status || 400); res.end(e.status ? e.message : 'Bad request'); });
+    return;
+  }
+  if (url === '/route-set' && req.method === 'POST') {
+    readBody(req, 1024).then(buf => applyPreset(JSON.parse(buf.toString('utf8')) || {}, req))
+      .then(r => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(r)); })
       .catch(e => { res.writeHead(e.status || 400); res.end(e.status ? e.message : 'Bad request'); });
     return;
   }

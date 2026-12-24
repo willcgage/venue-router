@@ -4,7 +4,7 @@ A web console that shows what every screen in a building is displaying and trace
 
 There is no installer yet. See [Download and install](#download-and-install) for the steps to set it up by hand.
 
-**It watches, with three exceptions.** Out of the box, nothing in this project changes a route, a lock, a recording or any other setting on a device. The third exception is off until an Engineer turns it on for a space: see "Changing a screen on the live system". Routers and switchers are listened to, and recorders are only asked for their status. Every ten seconds a router is also asked the protocol's own "are you there" question (`PING`), which changes nothing. Routing changes made in the page are either refused (Live) or pretend (Sandbox). The exception is names: an engineer who has entered the PIN can send new port names to the main router and new input names to the main switcher from the Ports page, after reviewing and confirming them. See "Renaming on the router" and "Renaming on the switcher" below. The other exception is restarting a recorder: an engineer who has entered the PIN can restart a HyperDeck from the Devices page, after confirming. See "Restarting a recorder" below.
+**It watches, with four exceptions.** Out of the box, nothing in this project changes a route, a lock, a recording or any other setting on a device. The third exception is off until an Engineer turns it on for a space: see "Changing a screen on the live system". Routers and switchers are listened to, and recorders are only asked for their status. Every ten seconds a router is also asked the protocol's own "are you there" question (`PING`), which changes nothing. Routing changes made in the page are pretend in Sandbox. In Live they are refused, except for an Engineer who has signed in, who can change router outputs after confirming each one: see "Changing the live router as an Engineer". The exception is names: an engineer who has entered the PIN can send new port names to the main router and new input names to the main switcher from the Ports page, after reviewing and confirming them. See "Renaming on the router" and "Renaming on the switcher" below. The other exception is restarting a recorder: an engineer who has entered the PIN can restart a HyperDeck from the Devices page, after confirming. See "Restarting a recorder" below.
 
 ## What it does
 
@@ -412,8 +412,8 @@ Until a PIN is set, Engineer view only works on the computer running the app. Ot
 
 | Mode | What it shows | Changes |
 |---|---|---|
-| Live | The hardware, updated as it changes | Refused |
-| Sandbox | The hardware as it was when you opened the sandbox | Pretend, discarded when you return to Live |
+| Live | The hardware, updated as it changes | For a signed-in Engineer: real, on the router, after confirming. For everyone else: refused, except in a space set for live changes |
+| Sandbox | The hardware as it was when you opened the sandbox | Pretend, discarded when you return to Live. A quick setting saved here is kept |
 
 ## Set up your venue
 
@@ -743,6 +743,29 @@ What the recorder says about itself is shown too:
 - **Refusing the connection.** A HyperDeck takes a limited number of connections. One that is full turns this app away, and is shown as "Refusing the connection", not "Not answering".
 - **The card.** "Card error", "Card cannot be recorded to" and "No card" are shown in place of "Not recording". The System map's detail also says whether the recorder is locked to reference.
 - **A silent connection.** Every question gets an answer, so a recorder that has said nothing for more than two rounds of questions is connected to again.
+
+### Changing the live router as an Engineer
+
+In Live, an Engineer who has signed in can change what any router output shows. Nobody else can, apart from what a space set for live changes allows (below).
+
+- **On a space's page:** select a screen, then a source, as in Sandbox.
+- **On the Overview:** the card **Change any router output** lists every output and input, including outputs that are in no space.
+- **Every change asks first**, and says what the output is showing now.
+- **An output that feeds other equipment** (the switcher, a recorder, an encoder, a converter, a room's own switcher) is refused the first time, with a message naming what it feeds. Choosing **Change it anyway** sends it.
+- **An output locked on the router** is left alone. The app never changes a lock.
+- **Only the router is changed.** Switcher outputs cannot be changed from the app.
+- Every change is written to the log with the output, the old input and the new one.
+
+### Quick settings, Sandbox and Live
+
+A quick setting is a saved set-up of one space's screens. Build it where it is safe and use it where it is real:
+
+1. Switch to **Sandbox**. Nothing reaches the router.
+2. Open the space and set its screens how you want them.
+3. Under **Room settings**, name it and choose **Save as preset**. It is kept when you go back to Live.
+4. In **Live**, an Engineer chooses the quick setting on the space. The page lists every output that would change, asks once, then sends them.
+
+Only the router part of a quick setting is sent to the real system; a switcher part is left alone and the page says so. Locked outputs are skipped and reported. In a space set for live changes, volunteers (or its team) can apply a quick setting too, but only when every change in it is one they could make by hand: that space's own screens, to that space's own sources.
 
 ### Changing a screen on the live system
 

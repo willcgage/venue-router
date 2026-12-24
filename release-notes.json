@@ -1,5 +1,21 @@
 [
   {
+    "version": "1.25.0",
+    "date": "2026-12-24",
+    "summary": "An Engineer can change the live router from the app, and a quick setting built in Sandbox can be applied to the real router.",
+    "changes": [
+      "In Live, an Engineer who has signed in can change what any router output shows. On a space's page, select a screen and then a source. On the Overview, the new card \"Change any router output\" also reaches outputs that are in no space.",
+      "Every change asks first, and says what the output is showing now.",
+      "An output that feeds other equipment, such as the switcher, a recorder, an encoder or a converter, is refused the first time with a message naming what it feeds. \"Change it anyway\" then sends it.",
+      "An output locked on the router is left alone. The app never changes a lock.",
+      "A quick setting saved in Sandbox is kept when you go back to Live. In Live, an Engineer can apply it to the real router: the page lists every output that would change, asks once, then sends them.",
+      "In a space set for live changes, volunteers or its team can apply a quick setting too, when every change in it is one they could make by hand.",
+      "Only the router is changed. The switcher part of a quick setting is not sent, and switcher outputs cannot be changed from the app.",
+      "Every live change is written to the log with the output, the old input and the new one.",
+      "Fixed: the Overview said \"1 screens\"."
+    ]
+  },
+  {
     "version": "1.24.0",
     "date": "2026-12-24",
     "summary": "The app no longer needs a main router or switcher, any device can be cabled to any other, and the setup can be backed up and put back.",

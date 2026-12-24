@@ -1392,3 +1392,103 @@ test('with no main router or switcher, everything recorded can still be cleared,
   assert.equal(v.core.router || null, null);
   assert.equal(v.core.switcher || null, null);
 });
+
+
+// An Engineer changing the live router, and quick settings applied to it
+const liveApp = async t => {
+  const app = await startApp();
+  t.after(() => app.stop());
+  const digits = () => String(1000 + Math.floor(Math.random() * 9000));
+  const eng = (await app.post('/auth/pin', { pin: digits() })).cookie;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const routed = () => app.rtr.state.writes.filter(w => w === 'VIDEO OUTPUT ROUTING').length;
+  return { app, eng, sleep, routed };
+};
+
+test('an Engineer changes any router output on the live system, and nobody else can', async t => {
+  const { app, eng, sleep, routed } = await liveApp(t);
+  // Without the Engineer sign-in nothing is sent, whatever is asked for
+  let r = await app.post('/route', { out: 12, src: 9 });
+  assert.equal(r.status, 401);
+  assert.equal(routed(), 0);
+  // Output 13 is in no space and feeds nothing that is recorded
+  assert.notEqual(app.rtr.state.route[12], 9);
+  assert.equal((await app.post('/route', { out: 12, src: 9 }, { cookie: eng })).status, 204);
+  await sleep(150);
+  assert.equal(app.rtr.state.route[12], 9);
+  assert.equal(routed(), 1);
+  assert.match(app.log(), /Live change: router output 13 went from input \d+ to input 10, by an Engineer\./);
+  // Asking for what it already shows sends nothing
+  assert.equal((await app.post('/route', { out: 12, src: 9 }, { cookie: eng })).status, 204);
+  assert.equal(routed(), 1);
+  // An output that feeds the switcher is refused until the Engineer says to change it anyway
+  const was = app.rtr.state.route[2], to = was === 9 ? 10 : 9;
+  r = await app.post('/route', { out: 2, src: to }, { cookie: eng });
+  assert.equal(r.status, 409);
+  assert.match(r.text, /Router output 3 feeds the switcher/);
+  assert.equal(routed(), 1);
+  assert.equal((await app.post('/route', { out: 2, src: to, sure: true }, { cookie: eng })).status, 204);
+  await sleep(150);
+  assert.equal(app.rtr.state.route[2], to);
+  // A locked output is left alone, and the lock is never changed
+  app.rtr.send('VIDEO OUTPUT LOCKS:\n13 L\n\n');
+  await sleep(200);
+  r = await app.post('/route', { out: 13, src: 9, sure: true }, { cookie: eng });
+  assert.equal(r.status, 423);
+  assert.equal(routed(), 2);
+  assert.equal(app.rtr.state.writes.includes('VIDEO OUTPUT LOCKS'), false);
+  // Ports that do not exist, or are not numbers, are refused
+  for (const b of [{ out: 999, src: 1 }, { out: 1, src: 999 }, { out: -1, src: 1 }, { out: '1', src: 2 }, { out: 1 }]) assert.equal((await app.post('/route', b, { cookie: eng })).status, 422, JSON.stringify(b));
+  assert.equal(routed(), 2);
+  assert.deepEqual(app.sw.state.writes, [], 'the switcher is never changed');
+});
+
+test('a quick setting is applied to the real router by an Engineer, and by others only as far as a space allows', async t => {
+  const { app, eng, sleep, routed } = await liveApp(t);
+  const space = live => ({ id: 'lobby', name: 'Lobby', dests: [6, 7, 8], confirm: false, hidden: false, live, sources: [9, 10],
+    modes: [{ name: 'Wedding', set: [['rtr', 6, 9], ['rtr', 7, 10], ['sw', 0, 3]] }, { name: 'Sunday', set: [['rtr', 6, 10], ['rtr', 7, 9]] }, { name: 'Wide', set: [['rtr', 6, 9], ['rtr', 2, 11]] }] });
+  assert.equal((await app.post('/spaces', [space(false)], { cookie: eng })).status, 204);
+  const set = (b, o) => app.post('/route-set', Object.assign({ space: 'lobby' }, b), o);
+  // Not an Engineer, and the space is not set for live changes
+  let r = await set({ mode: 0 });
+  assert.equal(r.status, 403);
+  assert.match(r.text, /not turned on/);
+  assert.equal(routed(), 0);
+  // The Engineer applies it: the router part only
+  r = await set({ mode: 0 }, { cookie: eng });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.text), { changed: 2, skipped: [] });
+  await sleep(150);
+  assert.deepEqual([app.rtr.state.route[6], app.rtr.state.route[7]], [9, 10]);
+  assert.deepEqual(app.sw.state.writes, [], 'the switcher part is not sent');
+  assert.match(app.log(), /by an Engineer, applying "Wedding" in "Lobby"\./);
+  assert.equal((await set({ mode: 9 }, { cookie: eng })).status, 404);
+  assert.equal((await set({ mode: '0' }, { cookie: eng })).status, 404);
+  // One that reaches an output feeding the switcher needs the Engineer to say so
+  r = await set({ mode: 2 }, { cookie: eng });
+  assert.equal(r.status, 409);
+  assert.match(r.text, /Router output 3 feeds the switcher/);
+  assert.notEqual(app.rtr.state.route[2], 11);
+  // With live changes on, anyone may apply one, but only where every change is one they could make by hand.
+  // The screens were carried over unnamed, so not yet.
+  assert.equal((await app.post('/spaces', [space(true)], { cookie: eng })).status, 204);
+  const sent = routed();
+  r = await set({ mode: 1 });
+  assert.equal(r.status, 403);
+  assert.match(r.text, /An Engineer can apply it/);
+  for (const d of app.file('venue.json').disps.filter(x => !x.name)) assert.equal((await app.post('/devices', { action: 'disp-name', id: d.id, name: 'Lobby screen ' + d.feed }, { cookie: eng })).status < 300, true);
+  r = await set({ mode: 1 });
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(r.text).changed, 2);
+  await sleep(150);
+  assert.deepEqual([app.rtr.state.route[6], app.rtr.state.route[7]], [10, 9]);
+  // The one that reaches outside the space stays out of reach, even with "sure"
+  r = await set({ mode: 2, sure: true });
+  assert.equal(r.status, 403);
+  assert.equal(routed(), sent + 2);
+  // A locked output in a quick setting is left alone and reported
+  app.rtr.send('VIDEO OUTPUT LOCKS:\n6 L\n\n');
+  await sleep(200);
+  r = await set({ mode: 0 }, { cookie: eng });
+  assert.deepEqual(JSON.parse(r.text), { changed: 1, skipped: [6] });
+});
