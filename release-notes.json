@@ -1,5 +1,18 @@
 [
   {
+    "version": "1.26.0",
+    "date": "2026-12-24",
+    "summary": "Teams and Settings are now their own pages, so the Spaces page holds only spaces.",
+    "changes": [
+      "New page: Teams. Each team's name, PIN, spaces and fixed devices, and \"Add a team\", have moved here from the bottom of the Spaces page.",
+      "New page: Settings. It holds the Engineer PIN, locking a device that is left alone, Updates, Backups and Start over. These were all on the Spaces page.",
+      "Both new pages are at the bottom of the menu, in Engineer view only.",
+      "The Spaces page now holds only spaces: adding and arranging them, live changes, allowed sources, quick settings, and what else volunteers can see.",
+      "Every space now says which team has it, or \"In no team\", with a link to the Teams page.",
+      "Nothing about how these work has changed. Saved setups, PINs and backups are untouched."
+    ]
+  },
+  {
     "version": "1.25.1",
     "date": "2026-12-24",
     "summary": "The sources an Engineer can allow for a space now include the ones from the switcher, and the list can be searched.",

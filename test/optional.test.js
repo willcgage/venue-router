@@ -424,7 +424,7 @@ function snap({ rtr = true, sw = true } = {}) {
   return s;
 }
 const CASES = [['both', {}], ['router only', { sw: false }], ['switcher only', { rtr: false }], ['neither', { rtr: false, sw: false }]];
-const PAGES = ['overview', 'map', 'floor', 'patch', 'ports', 'panels', 'cabling', 'devices', 'spaces'];
+const PAGES = ['overview', 'map', 'floor', 'patch', 'ports', 'panels', 'cabling', 'devices', 'spaces', 'teams', 'settings'];
 
 test('every page draws in all four cases, for an engineer and for a volunteer, live and from a snapshot', () => {
   for (const [name, opt] of CASES) for (const live of [false, true]) {

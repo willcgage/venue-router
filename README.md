@@ -39,7 +39,7 @@ Volunteer view has no menu, map, port numbers, filters or search. If a floor pla
 
 ### Engineer PIN
 
-Engineer view can be protected with a PIN of 4 to 8 digits. Set, change or remove it at the bottom of the **Spaces** page.
+Engineer view can be protected with a PIN of 4 to 8 digits. Set, change or remove it on the **Settings** page.
 
 - With a PIN set, "Engineer view" asks for it. Switching back to Volunteer locks it again.
 - The server enforces it. Without the PIN, saving spaces, visibility, devices, Normal service or the floor plan is refused, and so is searching the network.
@@ -209,7 +209,7 @@ The icon is a PowerShell script that Windows already has everything for, so noth
 
 ### Release notes
 
-The **Release notes** page says what changed in each version, newest first, with the one that is running marked. Open it from the small print under the Engineer menu, or from the Updates card under Spaces.
+The **Release notes** page says what changed in each version, newest first, with the one that is running marked. Open it from the small print under the Engineer menu, or from the Updates card on the Settings page.
 
 - When a newer version is available, its notes come first, marked "Not installed yet", so you can read what will change before installing.
 - After an update, a banner in Engineer view says which version is now running, with **See what changed**. A browser that has never opened the app before is told nothing.
@@ -225,7 +225,7 @@ Once a day, and shortly after it starts, the app asks GitHub whether there is a 
 When there is a newer version:
 
 - a banner across the very top of the window in Engineer view says so. **See what is new** opens the Release notes page, which shows what the new version will change before you install it. **Dismiss** puts the banner away for that version, in that browser. Volunteers are not shown it;
-- the small print under the Engineer menu and the Updates card under Spaces say so too, whether or not the banner was dismissed;
+- the small print under the Engineer menu and the Updates card on the Settings page say so too, whether or not the banner was dismissed;
 - on Windows the icon by the clock shows a notice, and its menu gains **Install version …**.
 
 There are three ways to start the update from the icon: click the notice, choose **Check for updates** (which offers the install as soon as it finds a newer version), or choose **Install version …**. Each asks one question before anything is downloaded, with three answers:
@@ -334,7 +334,7 @@ The script prints the addresses other devices can use. The options are described
 
 Do these on the computer that runs the app. Until a PIN is set, Engineer view only works there.
 
-1. Open http://localhost:8787, choose **Engineer view**, go to **Spaces**, and set a PIN at the bottom.
+1. Open http://localhost:8787, choose **Engineer view**, go to **Settings**, and set a PIN.
 2. Go to **Devices** and choose **Find devices** to add recorders, converters, monitors and room switchers.
 3. Record the cables between the router and the switcher. In Engineer view, open **Devices**, choose **Edit** on the main router or the main switcher, and add each cable under **Router to switcher** and **Switcher back to router**. If they are wired in port order, **Fill the first ones in order** records them all at once. Without this, paths are not followed through the switcher.
 4. Go to **Spaces** and add your rooms and the screens in each.
@@ -395,7 +395,7 @@ Both scripts accept a local-only option (`-LocalOnly` or `--local-only`) for a b
 
 ### After installing
 
-1. On that computer, open http://localhost:8787, switch to Engineer view, go to Spaces and set a PIN.
+1. On that computer, open http://localhost:8787, switch to Engineer view, go to Settings and set a PIN.
 2. From a tablet or another computer, open the address the script printed.
 
 Until a PIN is set, Engineer view only works on the computer running the app. Other devices can watch but cannot change the setup. That makes it safe to open the app to the network first and choose the PIN second.
@@ -778,11 +778,11 @@ What is allowed is narrow, and the server checks every part of it again, whateve
 - Never an output that is locked on the router.
 - Only the router. Anything on the switcher stays practice-only. A quick setting can be applied only when every change in it is one of the above.
 
-**Teams.** A team is a name, a PIN of 4 to 8 digits, and the spaces that PIN opens, set up at the bottom of the Spaces page. Give a team's PIN to the people who run those rooms. A device where it has been entered shows only that team's spaces, including ones hidden from other volunteers, and stays that way until someone chooses "Leave this team". The device keeps a token from the server, not the PIN.
+**Teams.** A team is a name, a PIN of 4 to 8 digits, and the spaces that PIN opens, set up on the **Teams** page. Give a team's PIN to the people who run those rooms. A device where it has been entered shows only that team's spaces, including ones hidden from other volunteers, and stays that way until someone chooses "Leave this team". The device keeps a token from the server, not the PIN.
 
 A space that belongs to a team can be changed only by that team or by a signed-in Engineer. A space that belongs to no team can be changed by anyone who can open the page on the network, and the Spaces page says so. Only a salted hash of each PIN is kept, in `teams.json`. Each team needs its own PIN, different from the Engineer PIN, and five wrong tries pause team PIN entry for 30 seconds.
 
-**Locking a device that is left alone.** A device that used a PIN and then sits unused locks itself, and the PIN has to be entered again. Engineer view locks after 15 minutes without use and a team device after 30; an Engineer can change both on the Spaces page, from 5 minutes to 4 hours. The server keeps the time for each device, so closing the page or leaving it open does not get round it, and a locked Engineer page is sent only what any visitor is sent. An Engineer sign-in also ends after twelve hours whatever happens.
+**Locking a device that is left alone.** A device that used a PIN and then sits unused locks itself, and the PIN has to be entered again. Engineer view locks after 15 minutes without use and a team device after 30; an Engineer can change both on the Settings page, from 5 minutes to 4 hours. The server keeps the time for each device, so closing the page or leaving it open does not get round it, and a locked Engineer page is sent only what any visitor is sent. An Engineer sign-in also ends after twelve hours whatever happens.
 
 A tablet that lives in a room can be made a fixed device: on that device, choose "Keep this device unlocked" and enter the Engineer PIN. It then stays set to its team and does not lock, including across a restart of the server. The Spaces page shows how many fixed devices each team has, and "Lock every device set to this team" makes all of them enter the PIN again. Changing a team's PIN does the same.
 
@@ -921,7 +921,7 @@ A new install has no spaces. Volunteers see "No spaces yet" until an engineer ad
 
 ### Backups
 
-On the **Spaces** page, **Backups** is where an Engineer copies everything the app has recorded, and puts a copy back.
+On the **Settings** page, **Backups** is where an Engineer copies everything the app has recorded, and puts a copy back.
 
 - **Back up now** makes a backup straight away.
 - **The list** shows each backup: when it was made, why (by hand, scheduled, before a reset, before a main router or switcher was removed, before a backup was put back) and what it holds.
@@ -934,7 +934,7 @@ A backup is a folder named `backup-<date>-<time>-<why>` beside the app's other f
 
 ### Starting over
 
-At the bottom of the **Spaces** page, **Start over** clears what the app has recorded so a setup can be built again from nothing. It is for an Engineer, and there are three levels:
+At the bottom of the **Settings** page, **Start over** clears what the app has recorded so a setup can be built again from nothing. It is for an Engineer, and there are three levels:
 
 | Level | Clears | Keeps |
 |---|---|---|

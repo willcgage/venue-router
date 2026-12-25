@@ -1567,3 +1567,23 @@ test('the sources an Engineer can allow for a space include every router input, 
   assert.equal((h.match(/ checked>/g) || []).length, 1);
   assert.doesNotMatch(h, /undefined|NaN/);
 });
+
+
+test('teams and the app settings each have their own Engineer page, apart from Spaces', () => {
+  const p = loadPage(fixture.snapshot());
+  const path = require('path'), fs = require('fs');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'venue-router.html'), 'utf8');
+  for (const page of ['teams', 'settings']) assert.match(html, new RegExp('data-nav="' + page + '" data-eng'), page + ' is in the menu, for Engineers only');
+  const fn = name => { const a = html.indexOf('function ' + name + '(){'); return html.slice(a, html.indexOf('\nfunction ', a + 10)); };
+  const spaces = fn('renderSpaces'), teams = fn('renderTeams'), settings = fn('renderSettings');
+  assert.match(teams, /<h2>Teams<\/h2>/);
+  assert.match(teams, /Add a team/);
+  for (const part of [/Protect Engineer view/, /Locking a device that is left alone/, /<h2>Updates/, /bkHtml\(\)/, /resetHtml\(\)/]) {
+    assert.match(settings, part);
+    assert.doesNotMatch(spaces, part, 'the Spaces page no longer holds ' + part);
+  }
+  assert.ok(settings.indexOf('bkHtml()') < settings.indexOf('resetHtml()'), 'Start over comes last');
+  assert.doesNotMatch(spaces, /<h2>Teams<\/h2>/);
+  assert.match(spaces, /data-nav="teams">Teams page/, 'a space still points to where its team is set');
+  for (const page of ['teams', 'settings']) { p.show(page, 'engineer'); assert.doesNotMatch(p.mainHtml(), /undefined|NaN/); assert.ok(p.mainHtml().length > 100); }
+});
