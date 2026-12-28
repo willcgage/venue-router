@@ -1492,3 +1492,36 @@ test('a quick setting is applied to the real router by an Engineer, and by other
   r = await set({ mode: 0 }, { cookie: eng });
   assert.deepEqual(JSON.parse(r.text), { changed: 1, skipped: [6] });
 });
+
+test('the pause after five wrong Engineer PIN tries gets longer each time, until a right PIN', async t => {
+  const app = await startApp({ env: { VENUE_PIN_PAUSE_MS: '400' } });
+  t.after(app.stop);
+  const pin = String(1000 + Math.floor(Math.random() * 9000)), bad = pin === '9999' ? '1111' : '9999';
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const tryPin = p => app.post('/auth/login', { pin: p });
+  assert.equal((await app.post('/auth/pin', { pin })).status, 204);
+  // Five wrong tries: the right PIN is refused too, for the first pause
+  for (let n = 0; n < 5; n++) assert.equal((await tryPin(bad)).status, 403);
+  assert.equal((await tryPin(pin)).status, 429);
+  await sleep(500);
+  // Five more: the second pause is twice the first, so it is still on when the first would have ended
+  for (let n = 0; n < 5; n++) assert.equal((await tryPin(bad)).status, 403);
+  await sleep(500);
+  assert.equal((await tryPin(pin)).status, 429);
+  await sleep(450);
+  assert.equal((await tryPin(pin)).status, 204);
+  assert.match(app.log(), /PIN entry is paused for 0 seconds\.[\s\S]*PIN entry is paused for 1 seconds\./);
+});
+
+test('a POST from a page of another web site is refused, so it cannot act as the Engineer on a copy with no PIN', async t => {
+  const app = await startApp();
+  t.after(app.stop);
+  const from = origin => app.post('/auth/pin', { pin: '' }, { headers: { Origin: origin } });
+  assert.equal((await from('http://other.example')).status, 403);
+  assert.equal((await from('null')).status, 403);
+  assert.equal((await app.post('/route', { out: 6, src: 10, sure: true }, { headers: { Origin: 'http://other.example' } })).status, 403);
+  assert.equal(app.rtr.state.writes.length, 0);
+  // The app's own page, and a program that sends no Origin, are let through
+  assert.equal((await from(app.base)).status, 204);
+  assert.equal((await app.post('/auth/pin', { pin: '' })).status, 204);
+});

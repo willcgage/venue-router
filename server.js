@@ -31,6 +31,8 @@ try { cfg = JSON.parse(fs.readFileSync(dataFile('config.json'), 'utf8').replace(
 const PORT = +(process.env.PORT || cfg.port || 8787);
 const HOST = process.env.HOST || cfg.host || '127.0.0.1';
 const log = msg => console.log(new Date().toISOString().replace('T', ' ').slice(0, 19) + '  ' + msg);
+// A save is written beside the file and then moved over it, so a power cut in the middle leaves the old file whole.
+function writeFile(file, data) { fs.writeFileSync(file + '.tmp', data); fs.renameSync(file + '.tmp', file); }
 
 // Videohub Ethernet Protocol listener. Reads the status dump and every later update block.
 //
@@ -353,7 +355,18 @@ let venue = { places: {}, core: {}, rooms: [], decks: [], convs: [], mons: [], n
 // setUp: the file says which main router and switcher there are, even if that is "none". Without that the app has
 // never been set up, and first-time setup is shown.
 let setUp = false;
-try { const v = JSON.parse(fs.readFileSync(VENUE_FILE, 'utf8')); setUp = !!(v && v.core && typeof v.core === 'object'); venue = { ...venue, ...v }; } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
+let venueText = null;
+try { venueText = fs.readFileSync(VENUE_FILE, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { console.log('No venue.json found, so no rooms are shown.'); }
+// A file that is there but cannot be read is not a new install: carrying on would save an empty setup over it.
+if (venueText !== null) {
+  try { const v = JSON.parse(venueText); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not a setup'); setUp = !!(v.core && typeof v.core === 'object'); venue = { ...venue, ...v }; }
+  catch (e) { damagedSetup(); return; }
+}
+function damagedSetup() {
+  const msg = 'venue.json in ' + DATA + ' cannot be read, so Venue Router has not started and has left the file alone. Correct the file, or copy venue.json back from a backup folder beside it, and start Venue Router again.';
+  log(msg);
+  http.createServer((req, res) => { res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(msg); }).listen(PORT, HOST);
+}
 // roomLinks: one room switcher cabled into another, as { from, out, to, input }: output "out" of switcher "from" goes
 // to input "input" of switcher "to". Both counted as the switcher reports them, from 0.
 // cables: every cable that has no older place of its own in this file, as { from: { dev, out }, to: { dev, in } }.
@@ -372,7 +385,7 @@ let listsReady = false;
 function saveVenue() {
   // A cable to a device that has since left the app goes with it
   if (listsReady) { const ids = new Set(Kinds.devices(shape()).map(v => v.id)); venue.cables = venue.cables.filter(c => ids.has(c.from.dev) && ids.has(c.to.dev)); }
-  fs.writeFileSync(VENUE_FILE, JSON.stringify({ ...venue, core }, null, 2) + '\n');
+  writeFile(VENUE_FILE, JSON.stringify({ ...venue, core }, null, 2) + '\n');
 }
 // Addresses given on the command line are remembered, so later starts (and the install scripts) need none.
 if (!setUp && args.length) saveVenue();
@@ -783,7 +796,7 @@ function firstTimeSetup() {
           }
         }
         if (saved) return json(res, 200, { ok: true, message: 'Saved. Starting Venue Router...' });
-        try { fs.mkdirSync(DATA, { recursive: true }); fs.writeFileSync(VENUE_FILE, JSON.stringify({ ...venue, core: { router: r || null, switcher: s || null } }, null, 2) + '\n'); }
+        try { fs.mkdirSync(DATA, { recursive: true }); writeFile(VENUE_FILE, JSON.stringify({ ...venue, core: { router: r || null, switcher: s || null } }, null, 2) + '\n'); }
         catch (e) { return json(res, 500, { ok: false, message: 'Could not save the setup in ' + DATA + ': ' + e.message }); }
         saved = true;
         log('First-time setup saved: ' + (r ? 'router ' + r : 'no main router') + ', ' + (s ? 'switcher ' + s : 'no main switcher') + '. Starting the app.');
@@ -819,7 +832,7 @@ const FLOOR_IMG = dataFile('floor-image.bin');
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 let floor = { pins: {}, imageType: null, v: 0 };
 try { floor = { ...floor, ...JSON.parse(fs.readFileSync(FLOOR_FILE, 'utf8')) }; } catch (e) {}
-function saveFloor() { fs.writeFileSync(FLOOR_FILE, JSON.stringify(floor)); push(); }
+function saveFloor() { writeFile(FLOOR_FILE, JSON.stringify(floor)); push(); }
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
@@ -881,7 +894,7 @@ try {
   teams = JSON.parse(fs.readFileSync(TEAMS_FILE, 'utf8')).filter(t => t && typeof t.id === 'string' && typeof t.salt === 'string' && typeof t.hash === 'string')
     .map(t => ({ id: t.id, name: String(t.name || '').slice(0, 40), spaces: (Array.isArray(t.spaces) ? t.spaces : []).filter(x => typeof x === 'string'), salt: t.salt, hash: t.hash }));
 } catch (e) {}
-const saveTeams = () => fs.writeFileSync(TEAMS_FILE, JSON.stringify(teams));
+const saveTeams = () => writeFile(TEAMS_FILE, JSON.stringify(teams));
 const sameHex = (x, y) => { const a = Buffer.from(x, 'hex'), b = Buffer.from(y, 'hex'); return a.length === b.length && crypto.timingSafeEqual(a, b); };
 const teamByPin = pin => teams.find(t => sameHex(hashPin(pin, t.salt), t.hash)) || null;
 // A device that entered a team's PIN is given a random token, and the server remembers that device: which team, when
@@ -891,7 +904,7 @@ const teamByPin = pin => teams.find(t => sameHex(hashPin(pin, t.salt), t.hash)) 
 const TEAM_DEVICES_FILE = dataFile('team-devices.json');
 const teamDevices = new Map();
 try { for (const d of JSON.parse(fs.readFileSync(TEAM_DEVICES_FILE, 'utf8'))) if (d && /^[0-9a-f]{64}$/.test(d.h) && typeof d.team === 'string') teamDevices.set(d.h, { team: d.team, seen: Date.now(), stay: true }); } catch (e) {}
-const saveTeamDevices = () => fs.writeFileSync(TEAM_DEVICES_FILE, JSON.stringify([...teamDevices].filter(([, d]) => d.stay).map(([h, d]) => ({ h, team: d.team }))));
+const saveTeamDevices = () => writeFile(TEAM_DEVICES_FILE, JSON.stringify([...teamDevices].filter(([, d]) => d.stay).map(([h, d]) => ({ h, team: d.team }))));
 const devKey = token => crypto.createHash('sha256').update(token).digest('hex');
 function teamDevice(id, token, touch) {
   if (typeof token !== 'string' || !/^[0-9a-f]{48}$/.test(token)) return null;
@@ -910,7 +923,6 @@ function newTeamDevice(t) {
 }
 // Every device set to a team has to enter the PIN again: when the PIN changes, the team goes, or an Engineer says so
 function dropTeamDevices(id) { for (const [k, d] of teamDevices) if (d.team === id) teamDevices.delete(k); saveTeamDevices(); }
-let teamFails = 0, teamLockedUntil = 0;
 async function teamChange(b) {
   const known = (spaces || []).map(s => s.id), pin = String(b.pin || '');
   const pinFree = except => {
@@ -945,7 +957,17 @@ async function teamChange(b) {
 let authCfg = null;
 try { authCfg = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch (e) {}
 const sessions = new Map();
-let pinFails = 0, pinLockedUntil = 0;
+// Five wrong tries pause PIN entry. The pause doubles each time, up to 15 minutes, until a right PIN is entered:
+// a pause that stayed at 30 seconds would let a 4-digit PIN be found by trying them all in under a day.
+const PIN_PAUSE_MS = +process.env.VENUE_PIN_PAUSE_MS || 30000;
+const pinTries = { fails: 0, until: 0, pause: PIN_PAUSE_MS }, teamTries = { fails: 0, until: 0, pause: PIN_PAUSE_MS };
+function wrongPin(g, word) {
+  if (++g.fails < 5) return;
+  g.fails = 0; g.until = Date.now() + g.pause;
+  log('Five wrong ' + word + ' tries in a row. ' + word.charAt(0).toUpperCase() + word.slice(1) + ' entry is paused for ' + Math.round(g.pause / 1000) + ' seconds.');
+  g.pause = Math.min(g.pause * 2, 15 * 60000);
+}
+const rightPin = g => { g.fails = 0; g.pause = PIN_PAUSE_MS; };
 const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString('hex');
 function pinMatches(pin) {
   if (!authCfg) return false;
@@ -1061,7 +1083,7 @@ function keepRenames(dev, done, undo) {
   if (!done.length) return;
   labelHistory.unshift({ id: Date.now().toString(36), t: new Date().toISOString(), dev, undo: !!undo, changes: done });
   labelHistory = labelHistory.slice(0, 20);
-  fs.writeFileSync(LABELS_FILE, JSON.stringify(labelHistory, null, 1));
+  writeFile(LABELS_FILE, JSON.stringify(labelHistory, null, 1));
   const what = dev === 'sw' ? (done.length === 1 ? ' switcher input' : ' switcher inputs') : (done.length === 1 ? ' router port' : ' router ports');
   log('An engineer renamed ' + done.length + what + (undo ? ' (undoing an earlier rename).' : '.'));
 }
@@ -1381,8 +1403,8 @@ function eachPlace(fn) {
 }
 function savePlaces() {
   saveDecks(); saveConvs(); saveMons(); saveNdis(); saveEncs(); saveDisps(); saveVenue();
-  fs.writeFileSync(PORTS_FILE, JSON.stringify(ports, null, 1));
-  fs.writeFileSync(PANELS_FILE, JSON.stringify(panels, null, 1));
+  writeFile(PORTS_FILE, JSON.stringify(ports, null, 1));
+  writeFile(PANELS_FILE, JSON.stringify(panels, null, 1));
 }
 // Renaming a Space renames the room: every place in it follows, keeping its spot inside the room.
 function renameRoom(was, now, list) {
@@ -1432,8 +1454,8 @@ function spacesToRooms() {
     screens++;
   }
   spaces = list; prefs.roomNames = [];
-  fs.writeFileSync(SPACES_FILE, JSON.stringify(spaces, null, 1));
-  fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+  writeFile(SPACES_FILE, JSON.stringify(spaces, null, 1));
+  writeFile(PREFS_FILE, JSON.stringify(prefs));
   saveDisps(); saveVenue();
   log('Spaces are now rooms. ' + screens + ' router output(s) that were in a space became screens recorded there, ' + made + ' room(s) became spaces hidden from volunteers, '
     + moved + ' output(s) now show in the space where their device is, and ' + gear + ' feed other equipment and are no longer listed as screens. The files as they were are kept as *.before-rooms.json.');
@@ -1592,11 +1614,11 @@ function removeCore(which) {
     disps.forEach(d => { if (/^sw\|/.test(d.from || '')) d.from = null; });
   }
   saveDecks(); saveConvs(); saveMons(); saveNdis(); saveEncs(); saveDisps(); saveVenue();
-  fs.writeFileSync(PORTS_FILE, JSON.stringify(ports, null, 1));
-  fs.writeFileSync(PANELS_FILE, JSON.stringify(panels, null, 1));
-  fs.writeFileSync(LABELS_FILE, JSON.stringify(labelHistory, null, 1));
-  if (Array.isArray(spaces)) fs.writeFileSync(SPACES_FILE, JSON.stringify(spaces, null, 1));
-  if (normal) fs.writeFileSync(NORMAL_FILE, JSON.stringify(normal)); else { try { fs.unlinkSync(NORMAL_FILE); } catch (e) {} }
+  writeFile(PORTS_FILE, JSON.stringify(ports, null, 1));
+  writeFile(PANELS_FILE, JSON.stringify(panels, null, 1));
+  writeFile(LABELS_FILE, JSON.stringify(labelHistory, null, 1));
+  if (Array.isArray(spaces)) writeFile(SPACES_FILE, JSON.stringify(spaces, null, 1));
+  if (normal) writeFile(NORMAL_FILE, JSON.stringify(normal)); else { try { fs.unlinkSync(NORMAL_FILE); } catch (e) {} }
   log('An engineer removed the main ' + word + ' from the app. Nothing was sent to it. The files as they were are in ' + dir + '.');
 }
 // ---------- every device has inputs and outputs ----------
@@ -2082,7 +2104,7 @@ const cleanPlan = raw => ({
   last: raw && typeof raw.last === 'string' ? raw.last.slice(0, 40) : '',
 });
 try { plan = cleanPlan(JSON.parse(fs.readFileSync(PLAN_FILE, 'utf8'))); } catch (e) {}
-const savePlan = () => fs.writeFileSync(PLAN_FILE, JSON.stringify(plan));
+const savePlan = () => writeFile(PLAN_FILE, JSON.stringify(plan));
 // Only the newest scheduled backups are kept. Backups made by hand, or before a reset or a restore, are never removed here.
 function pruneBackups() {
   listBackups().filter(b => b.why === 'scheduled').slice(plan.keep).forEach(b => { try { deleteBackup(b.name); } catch (e) {} });
@@ -2134,13 +2156,13 @@ function restoreBackup(name) {
 function startOver(level) {
   const name = makeBackup('before-reset'), dir = path.join(DATA, name);
   const drop = file => { try { fs.unlinkSync(file); } catch (e) {} };
-  fs.writeFileSync(SPACES_FILE, '[]');
+  writeFile(SPACES_FILE, '[]');
   [TEAMS_FILE, TEAM_DEVICES_FILE, NORMAL_FILE].forEach(drop);
-  if (fs.existsSync(FLOOR_FILE)) fs.writeFileSync(FLOOR_FILE, JSON.stringify({ ...floor, pins: {}, v: (floor.v || 0) + 1 }));
+  if (fs.existsSync(FLOOR_FILE)) writeFile(FLOOR_FILE, JSON.stringify({ ...floor, pins: {}, v: (floor.v || 0) + 1 }));
   if (level !== 'spaces') {
     [MW_FILE, FLOOR_FILE, FLOOR_IMG, PORTS_FILE, PANELS_FILE, LABELS_FILE].forEach(drop);
-    fs.writeFileSync(VENUE_FILE, JSON.stringify({ core: { router: core.router, switcher: core.switcher } }, null, 2) + '\n');
-    fs.writeFileSync(PREFS_FILE, JSON.stringify({ ...prefs, hideRooms: [], roomNames: [] }));
+    writeFile(VENUE_FILE, JSON.stringify({ core: { router: core.router, switcher: core.switcher } }, null, 2) + '\n');
+    writeFile(PREFS_FILE, JSON.stringify({ ...prefs, hideRooms: [], roomNames: [] }));
   }
   if (level === 'factory') [VENUE_FILE, AUTH_FILE, PREFS_FILE, PLAN_FILE].forEach(drop);
   log('Start over (' + level + '): what was recorded has been cleared. The files as they were are in ' + dir + '. Starting again.');
@@ -2166,6 +2188,8 @@ function restartFresh() {
 }
 const web = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
+  // A POST sent by a page of another web site carries that site's address as its Origin. Only this app's own page may post.
+  if (req.method === 'POST' && req.headers.origin && req.headers.origin.replace(/^https?:\/\//, '') !== req.headers.host) { res.writeHead(403); res.end('Bad request'); return; }
   if (((req.method === 'POST' && GUARDED.includes(url)) || url === '/scan') && !isEngineer(req)) { res.writeHead(401); res.end('Engineer view is locked.'); return; }
   if (url === '/events') {
     const eng = isEngineer(req);
@@ -2205,11 +2229,11 @@ const web = http.createServer((req, res) => {
   }
   if (url === '/auth/login' && req.method === 'POST') {
     readBody(req, 1024).then(buf => {
-      const wait = Math.ceil((pinLockedUntil - Date.now()) / 1000);
+      const wait = Math.ceil((pinTries.until - Date.now()) / 1000);
       if (wait > 0) { res.writeHead(429); res.end(`Too many wrong tries. Wait ${wait} seconds and try again.`); return; }
       const pin = (JSON.parse(buf.toString('utf8')) || {}).pin;
-      if (pinMatches(pin)) { pinFails = 0; startSession(res); res.writeHead(204); res.end(); return; }
-      if (++pinFails >= 5) { pinFails = 0; pinLockedUntil = Date.now() + 30000; log('Five wrong PIN tries in a row. PIN entry is paused for 30 seconds.'); }
+      if (pinMatches(pin)) { rightPin(pinTries); startSession(res); res.writeHead(204); res.end(); return; }
+      wrongPin(pinTries, 'PIN');
       res.writeHead(403); res.end('That PIN is not right.');
     }).catch(() => { res.writeHead(400); res.end('Bad request'); });
     return;
@@ -2230,7 +2254,7 @@ const web = http.createServer((req, res) => {
       else {
         const salt = crypto.randomBytes(16).toString('hex');
         authCfg = { salt, hash: hashPin(pin, salt) };
-        fs.writeFileSync(AUTH_FILE, JSON.stringify(authCfg));
+        writeFile(AUTH_FILE, JSON.stringify(authCfg));
         startSession(res);
       }
       // Every open page drops back to the public feed; the one that set the PIN reconnects with its new session.
@@ -2245,7 +2269,7 @@ const web = http.createServer((req, res) => {
     if (!core.router) { res.writeHead(422, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('There is no main router, so there are no routes to save as Normal service.'); return; }
     if (!rtr.up || !rtr.route.length || (core.switcher && (!sw.up || !sw.route.length))) { res.writeHead(503); res.end('Devices not connected'); return; }
     normal = { RR: rtr.route.slice(), SR: sw.route.slice(), saved: new Date().toISOString() };
-    fs.writeFileSync(NORMAL_FILE, JSON.stringify(normal));
+    writeFile(NORMAL_FILE, JSON.stringify(normal));
     res.writeHead(204); res.end();
     push();
     return;
@@ -2304,14 +2328,14 @@ const web = http.createServer((req, res) => {
   // A volunteer enters a team's PIN. The answer is the team and a token for this device; nothing is kept here.
   if (url === '/team/enter' && req.method === 'POST') {
     readBody(req, 1024).then(buf => {
-      const wait = Math.ceil((teamLockedUntil - Date.now()) / 1000);
+      const wait = Math.ceil((teamTries.until - Date.now()) / 1000);
       if (wait > 0) { res.writeHead(429); res.end('Too many wrong tries. Wait ' + wait + ' seconds and try again.'); return; }
       const pin = String((JSON.parse(buf.toString('utf8')) || {}).pin || ''), t = /^\d{4,8}$/.test(pin) ? teamByPin(pin) : null;
       if (!t) {
-        if (++teamFails >= 5) { teamFails = 0; teamLockedUntil = Date.now() + 30000; log('Five wrong team PIN tries in a row. Team PIN entry is paused for 30 seconds.'); }
+        wrongPin(teamTries, 'team PIN');
         res.writeHead(403); res.end('No team has that PIN.'); return;
       }
-      teamFails = 0;
+      rightPin(teamTries);
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ id: t.id, name: t.name, token: newTeamDevice(t) }));
     }).catch(e => { res.writeHead(e.status || 400); res.end(e.status ? e.message : 'Bad request'); });
@@ -2327,13 +2351,13 @@ const web = http.createServer((req, res) => {
       if (url === '/team/stay') {
         if (!isEngineer(req)) {
           if (!authCfg) { res.writeHead(403); res.end('Set an Engineer PIN first.'); return; }
-          const wait = Math.ceil((pinLockedUntil - Date.now()) / 1000);
+          const wait = Math.ceil((pinTries.until - Date.now()) / 1000);
           if (wait > 0) { res.writeHead(429); res.end('Too many wrong tries. Wait ' + wait + ' seconds and try again.'); return; }
           if (!pinMatches(b.pin)) {
-            if (++pinFails >= 5) { pinFails = 0; pinLockedUntil = Date.now() + 30000; log('Five wrong PIN tries in a row. PIN entry is paused for 30 seconds.'); }
+            wrongPin(pinTries, 'PIN');
             res.writeHead(403); res.end('That Engineer PIN is not right.'); return;
           }
-          pinFails = 0;
+          rightPin(pinTries);
         }
         td.d.stay = b.stay !== false; saveTeamDevices();
         log('A device set to the team "' + td.t.name + '" was ' + (td.d.stay ? 'made a fixed device: it no longer locks when left alone.' : 'made an ordinary device again.'));
@@ -2362,7 +2386,7 @@ const web = http.createServer((req, res) => {
       let dropped = false;
       teams.forEach(t => { const keep = t.spaces.filter(id => spaces.some(s => s.id === id)); if (keep.length !== t.spaces.length) { t.spaces = keep; dropped = true; } });
       if (dropped) saveTeams();
-      fs.writeFileSync(SPACES_FILE, JSON.stringify(spaces, null, 1));
+      writeFile(SPACES_FILE, JSON.stringify(spaces, null, 1));
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad spaces'); });
     return;
@@ -2383,7 +2407,7 @@ const web = http.createServer((req, res) => {
         if (!user || user.length > 64 || /[\u0000-\u001f]/.test(user)) { res.writeHead(400); res.end('Enter the user name.'); return; }
         if (!pass || pass.length > 128) { res.writeHead(400); res.end('Enter the password.'); return; }
         mwAuth = { user, hash: crypto.createHash('md5').update(pass, 'utf8').digest('hex') };
-        fs.writeFileSync(MW_FILE, JSON.stringify(mwAuth));
+        writeFile(MW_FILE, JSON.stringify(mwAuth));
         log('An engineer saved a Magewell sign-in.');
       }
       mwGen++;
@@ -2397,7 +2421,7 @@ const web = http.createServer((req, res) => {
       panels = cleanPanels(JSON.parse(buf.toString('utf8')));
       // Without a main router a jack has no router port to be patched to, so only its label and where it goes are kept
       if (!core.router) panels = cleanPanels(panels.map(p => ({ ...p, normal: undefined, jacks: p.jacks.map(j => ({ label: j.label, to: j.to, none: j.none })) })));
-      fs.writeFileSync(PANELS_FILE, JSON.stringify(panels, null, 1));
+      writeFile(PANELS_FILE, JSON.stringify(panels, null, 1));
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad patch panel list'); });
     return;
@@ -2417,7 +2441,7 @@ const web = http.createServer((req, res) => {
         if (dev) dev[e.dir][e.port] = e;
       }
       ports = cleanPorts(next);
-      fs.writeFileSync(PORTS_FILE, JSON.stringify(ports, null, 1));
+      writeFile(PORTS_FILE, JSON.stringify(ports, null, 1));
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad port list'); });
     return;
@@ -2460,7 +2484,7 @@ const web = http.createServer((req, res) => {
         idleEng: IDLE_CHOICES.includes(raw.idleEng) ? raw.idleEng : 15, idleTeam: IDLE_CHOICES.includes(raw.idleTeam) ? raw.idleTeam : 30,
         roomNames: cleanRoomNames(raw.roomNames),
       };
-      fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs));
+      writeFile(PREFS_FILE, JSON.stringify(prefs));
       if (prefs.noUpdateCheck) update = { latest: '', newer: false, url: '', checked: null, asset: null, error: '' };
       res.writeHead(204); res.end(); push();
     }).catch(() => { res.writeHead(400); res.end('Bad settings'); });
@@ -2476,7 +2500,7 @@ const web = http.createServer((req, res) => {
     const type = (req.headers['content-type'] || '').split(';')[0];
     if (!IMG_TYPES.includes(type)) { res.writeHead(415); res.end('Use a PNG, JPEG or WebP image'); return; }
     readBody(req, 8 * 1024 * 1024).then(buf => {
-      if (buf.length) { fs.writeFileSync(FLOOR_IMG, buf); floor.imageType = type; }
+      if (buf.length) { writeFile(FLOOR_IMG, buf); floor.imageType = type; }
       else { try { fs.unlinkSync(FLOOR_IMG); } catch (e) {} floor.imageType = null; }
       floor.v++; saveFloor(); res.writeHead(204); res.end();
     }).catch(() => { res.writeHead(413); res.end('Image is too large'); });

@@ -6,10 +6,10 @@ const fixture = require('./fixture');
 
 const freePort = () => new Promise(resolve => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 
-function request(base, method, url, { body, cookie } = {}) {
+function request(base, method, url, { body, cookie, headers } = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : JSON.stringify(body);
-    const req = http.request(base + url, { method, headers: { ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}), ...(cookie ? { Cookie: cookie } : {}) } }, res => {
+    const req = http.request(base + url, { method, headers: { ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers } }, res => {
       let text = '';
       res.on('data', d => (text += d));
       res.on('end', () => resolve({ status: res.statusCode, text, cookie: (res.headers['set-cookie'] || []).map(c => c.split(';')[0]).join('; ') }));

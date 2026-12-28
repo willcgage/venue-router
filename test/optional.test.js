@@ -591,3 +591,17 @@ test('the Devices page lists what there is, offers to add what is missing, and c
   assert.match(q.devEditHtml(rows.filter(r => r.id === 'sw')[0]), /Cables between the two are recorded here once both are added/);
   assert.doesNotMatch(q.devEditHtml(rows.filter(r => r.id === 'sw')[0]), /tie-add/);
 });
+
+test('a venue.json that cannot be read stops the app and is left as it is', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'venue-router-test-')), file = path.join(dir, 'venue.json'), damaged = '{ "core": { "router": "10.0.0.12"';
+  fs.writeFileSync(file, damaged);
+  const app = await startBare(dir);
+  t.after(async () => { await app.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  // No first-time setup is offered, which would save an empty setup over the file
+  const page = await app.get('/');
+  assert.equal(page.status, 503);
+  assert.match(page.text, /venue\.json .* cannot be read/);
+  assert.equal((await app.post('/setup', { skip: true })).status, 503);
+  assert.equal(fs.readFileSync(file, 'utf8'), damaged);
+  assert.deepEqual(fs.readdirSync(dir), ['venue.json']);
+});

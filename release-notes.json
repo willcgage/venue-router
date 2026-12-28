@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.26.1",
+    "date": "2026-12-27",
+    "summary": "Three safety fixes: PIN guessing is slowed much more, a damaged setup file is never overwritten, and other web sites cannot send commands.",
+    "changes": [
+      "Wrong PIN tries: five in a row still pause PIN entry for 30 seconds, but each further five now doubles the pause, up to 15 minutes. A right PIN sets it back. This applies to the Engineer PIN and to team PINs.",
+      "If venue.json is there but cannot be read, for instance after a typing mistake in a hand edit, the app no longer offers first-time setup, which would have saved an empty setup over it. It leaves the file alone and shows a message saying what to do.",
+      "Every save is now written beside the file and then moved over it, so a power cut in the middle of a save leaves the old file whole.",
+      "A request sent by a page of another web site is refused. Before, on a copy with no Engineer PIN, such a page open on the same computer could have acted as the Engineer.",
+      "Nothing about how the pages work has changed, and saved setups are untouched."
+    ]
+  },
+  {
     "version": "1.26.0",
     "date": "2026-12-24",
     "summary": "Teams and Settings are now their own pages, so the Spaces page holds only spaces.",
