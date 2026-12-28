@@ -44,7 +44,7 @@ Engineer view can be protected with a PIN of 4 to 8 digits. Set, change or remov
 - With a PIN set, "Engineer view" asks for it. Switching back to Volunteer locks it again.
 - The server enforces it. Without the PIN, saving spaces, visibility, devices, Normal service or the floor plan is refused, and so is searching the network.
 - Device addresses are only sent to an unlocked Engineer view.
-- Five wrong tries in a row pause PIN entry for 30 seconds. Each further five doubles the pause, up to 15 minutes, until a right PIN is entered.
+- Five wrong tries in a row pause PIN entry for 30 seconds. Each further five doubles the pause, up to 15 minutes, until a right PIN is entered. The computer the app runs on is counted apart from the network, so wrong tries from other devices never stop the Engineer signing in there.
 - An unlocked session lasts up to 12 hours or until the server restarts.
 
 Only a salted hash of the PIN is stored, in `auth.json` next to the server. If the PIN is forgotten, delete that file and restart the server.

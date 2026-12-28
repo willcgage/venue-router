@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.26.2",
+    "date": "2026-12-27",
+    "summary": "Wrong PIN tries from other devices can no longer stop the Engineer signing in on the computer the app runs on.",
+    "changes": [
+      "The pause after five wrong Engineer PIN tries was shared by everyone, and since 1.26.1 it can grow to 15 minutes. A device on the network that kept sending wrong PINs could have blocked every Engineer sign-in.",
+      "The computer the app runs on now has its own count. Wrong tries from other devices still pause PIN entry for the network, but never for that computer.",
+      "Wrong tries on that computer are still paused in the same growing way. Team PINs are unchanged."
+    ]
+  },
+  {
     "version": "1.26.1",
     "date": "2026-12-27",
     "summary": "Three safety fixes: PIN guessing is slowed much more, a damaged setup file is never overwritten, and other web sites cannot send commands.",

@@ -1525,3 +1525,16 @@ test('a POST from a page of another web site is refused, so it cannot act as the
   assert.equal((await from(app.base)).status, 204);
   assert.equal((await app.post('/auth/pin', { pin: '' })).status, 204);
 });
+
+test('wrong PIN tries from the network do not stop the Engineer signing in on the computer the app runs on', async t => {
+  // Another loopback address stands in for another device. A Mac has only the one, so this is not run there.
+  if (process.platform === 'darwin') return t.skip('needs a second loopback address');
+  const app = await startApp();
+  t.after(app.stop);
+  const pin = String(1000 + Math.floor(Math.random() * 9000)), bad = pin === '9999' ? '1111' : '9999', away = { from: '127.0.0.2' };
+  assert.equal((await app.post('/auth/pin', { pin })).status, 204);
+  for (let n = 0; n < 5; n++) assert.equal((await app.post('/auth/login', { pin: bad }, away)).status, 403);
+  // The network is paused, even for the right PIN. This computer is not.
+  assert.equal((await app.post('/auth/login', { pin }, away)).status, 429);
+  assert.equal((await app.post('/auth/login', { pin })).status, 204);
+});

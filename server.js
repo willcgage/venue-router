@@ -961,6 +961,9 @@ const sessions = new Map();
 // a pause that stayed at 30 seconds would let a 4-digit PIN be found by trying them all in under a day.
 const PIN_PAUSE_MS = +process.env.VENUE_PIN_PAUSE_MS || 30000;
 const pinTries = { fails: 0, until: 0, pause: PIN_PAUSE_MS }, teamTries = { fails: 0, until: 0, pause: PIN_PAUSE_MS };
+// The computer the app runs on is counted apart, so wrong tries from the network can never stop the Engineer signing in there.
+const localPinTries = { fails: 0, until: 0, pause: PIN_PAUSE_MS };
+const pinGuard = req => (isLocal(req) ? localPinTries : pinTries);
 function wrongPin(g, word) {
   if (++g.fails < 5) return;
   g.fails = 0; g.until = Date.now() + g.pause;
@@ -2229,11 +2232,11 @@ const web = http.createServer((req, res) => {
   }
   if (url === '/auth/login' && req.method === 'POST') {
     readBody(req, 1024).then(buf => {
-      const wait = Math.ceil((pinTries.until - Date.now()) / 1000);
+      const wait = Math.ceil((pinGuard(req).until - Date.now()) / 1000);
       if (wait > 0) { res.writeHead(429); res.end(`Too many wrong tries. Wait ${wait} seconds and try again.`); return; }
       const pin = (JSON.parse(buf.toString('utf8')) || {}).pin;
-      if (pinMatches(pin)) { rightPin(pinTries); startSession(res); res.writeHead(204); res.end(); return; }
-      wrongPin(pinTries, 'PIN');
+      if (pinMatches(pin)) { rightPin(pinGuard(req)); startSession(res); res.writeHead(204); res.end(); return; }
+      wrongPin(pinGuard(req), 'PIN');
       res.writeHead(403); res.end('That PIN is not right.');
     }).catch(() => { res.writeHead(400); res.end('Bad request'); });
     return;
@@ -2351,13 +2354,13 @@ const web = http.createServer((req, res) => {
       if (url === '/team/stay') {
         if (!isEngineer(req)) {
           if (!authCfg) { res.writeHead(403); res.end('Set an Engineer PIN first.'); return; }
-          const wait = Math.ceil((pinTries.until - Date.now()) / 1000);
+          const wait = Math.ceil((pinGuard(req).until - Date.now()) / 1000);
           if (wait > 0) { res.writeHead(429); res.end('Too many wrong tries. Wait ' + wait + ' seconds and try again.'); return; }
           if (!pinMatches(b.pin)) {
-            wrongPin(pinTries, 'PIN');
+            wrongPin(pinGuard(req), 'PIN');
             res.writeHead(403); res.end('That Engineer PIN is not right.'); return;
           }
-          rightPin(pinTries);
+          rightPin(pinGuard(req));
         }
         td.d.stay = b.stay !== false; saveTeamDevices();
         log('A device set to the team "' + td.t.name + '" was ' + (td.d.stay ? 'made a fixed device: it no longer locks when left alone.' : 'made an ordinary device again.'));
