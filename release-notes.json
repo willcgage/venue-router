@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.26.3",
+    "date": "2026-12-28",
+    "summary": "The app now opens even when the main router or switcher is off, so its address can be corrected.",
+    "changes": [
+      "The app used to wait for the main router and switcher before showing any page. With one of them off or at a new address, the page said Connecting for ever.",
+      "It still waits at the start. After 15 seconds it now shows its pages anyway, with that device marked as not answering.",
+      "The Devices page can then be opened to correct the address, and cabling records can still be looked up. When the device answers, its ports appear by themselves."
+    ]
+  },
+  {
     "version": "1.26.2",
     "date": "2026-12-27",
     "summary": "Wrong PIN tries from other devices can no longer stop the Engineer signing in on the computer the app runs on.",

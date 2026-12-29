@@ -605,3 +605,22 @@ test('a venue.json that cannot be read stops the app and is left as it is', asyn
   assert.equal(fs.readFileSync(file, 'utf8'), damaged);
   assert.deepEqual(fs.readdirSync(dir), ['venue.json']);
 });
+
+test('a main router and switcher that never answer do not keep the app hidden', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'venue-router-test-'));
+  // Nothing listens on these ports of this computer, so both are refused at once
+  fs.writeFileSync(path.join(dir, 'venue.json'), JSON.stringify({ core: { router: '127.0.0.1:1', switcher: '127.0.0.1:2' } }));
+  const app = await startBare(dir, { VENUE_START_WAIT_MS: '500' });
+  t.after(async () => { await app.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.match((await app.get('/')).text, /Connecting to the router and switcher/);
+  const f = await app.feed();
+  assert.deepEqual(f.has, { rtr: true, sw: true });
+  assert.equal(f.conn.rtr, false);
+  assert.equal(f.conn.sw, false);
+  assert.doesNotMatch((await app.get('/')).text, /Connecting to the router/);
+  // The page draws every view from it, and the Devices page is there to put the address right
+  const p = loadPage(f, { live: true });
+  for (const v of ['overview', 'map', 'floor', 'patch', 'ports', 'panels', 'cabling', 'spaces', 'teams', 'settings', 'notes', 'devices']) p.show(v, 'engineer');
+  assert.match(p.mainHtml(), /Main router<\/td>.*?Not answering.*?data-act="dev-edit" data-id="rtr"/);
+  assert.match(p.healthHtml(), /bad/);
+});

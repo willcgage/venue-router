@@ -1243,10 +1243,13 @@ let normal = null;
 try { normal = JSON.parse(fs.readFileSync(NORMAL_FILE, 'utf8')); if (!normal || !Array.isArray(normal.RR) || !Array.isArray(normal.SR)) normal = null; } catch (e) {}
 const upSeen = {};
 function changed() { clearTimeout(timer); timer = setTimeout(push, 80); }
+// A main router or switcher that is off must not keep the whole app hidden: the Devices page is where its address is put right.
+let waitedOut = false;
+setTimeout(() => { waitedOut = true; push(); }, +process.env.VENUE_START_WAIT_MS || 15000);
 function push() {
-  // A main router or switcher that the venue has must have reported before anything is shown. One it does not have
-  // is not waited for.
-  if ((core.router && !rtr.route.length) || (core.switcher && !sw.route.length)) return;
+  // A main router or switcher that the venue has is waited for at the start, so the first page is a whole one. One it
+  // does not have is not waited for, and after the wait the page is shown with that device marked as not answering.
+  if (!waitedOut && ((core.router && !rtr.route.length) || (core.switcher && !sw.route.length))) return;
   rooms.forEach(ensureLive);
   const ups = {};
   if (core.router) ups['The main router'] = rtr.up;
@@ -2525,7 +2528,7 @@ const web = http.createServer((req, res) => {
     const snapNow = isEngineer(req) ? lastJson : lastPublic;
     if (!snapNow) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2"><title>Venue Router</title></head><body style="font-family:system-ui,sans-serif;padding:2rem"><h1 style="font-size:1.2rem">Connecting to ' + (core.router && core.switcher ? 'the router and switcher' : core.router ? 'the router' : core.switcher ? 'the switcher' : 'your devices') + '</h1><p>This page will load by itself once ' + (core.router && core.switcher ? 'both answer' : 'it is ready') + '. If it stays here, check that ' + (core.router && core.switcher ? 'they are' : 'it is') + ' switched on and reachable from this computer.</p></body></html>');
+      res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2"><title>Venue Router</title></head><body style="font-family:system-ui,sans-serif;padding:2rem"><h1 style="font-size:1.2rem">Connecting to ' + (core.router && core.switcher ? 'the router and switcher' : core.router ? 'the router' : core.switcher ? 'the switcher' : 'your devices') + '</h1><p>This page will load by itself once ' + (core.router && core.switcher ? 'both answer' : 'it is ready') + ', or after a short wait if ' + (core.router && core.switcher ? 'one does' : 'it does') + ' not. A device that does not answer is then shown as not answering, and its address can be put right on the Devices page.</p></body></html>');
       return;
     }
     // The device kinds are put in the same way, so the page reads the records exactly as the server does.
